@@ -23,7 +23,6 @@ Every image in this folder will be assigned and specified in this file. Based on
 | `Establecer bus interno en modo 4-bits _ QPI.svg` | Downloaded picture from draw.io explaining Establecer bus interno en modo 4-bits _ QPI function | Own/co Draw.io |
 | `Diagramas SPI_RAM-Conexión memoria.drawio.svg` | Downloaded picture from draw.io of physical RAM module connection diagram | Own/co Draw.io |
 | `Configurar controlador en modo 1-bit SPI.svg` | Downloaded picture from draw.io explaining Configurar controlador en modo 1-bit SPI function | Own/co Draw.io |
-
 | `ACCESO.svg` | Downloaded picture from draw.io showing functional diagram for ACCESO function| Own/co Draw.io |
 | `ACTIVAR_CHIP.svg` | Downloaded picture from draw.io showing functional diagram for ACTIVAR_CHIP method| Own/co Draw.io |
 | `DECODIFICACION.svg` | Downloaded picture from draw.io showing functional diagram for DECODIFICACION function| Own/co Draw.io |
@@ -38,7 +37,6 @@ Every image in this folder will be assigned and specified in this file. Based on
 | `RELOJ.svg` | Downloaded picture from draw.io showing functional diagram for RELOJ method| Own/co Draw.io |
 | `SERIAL.svg` | Downloaded picture from draw.io showing functional diagram for SERIAL method| Own/co Draw.io |
 | `VIGILANTE_CEM.svg` | Downloaded picture from draw.io showing functional diagram for VIGILANTE_CEM method| Own/co Draw.io |
-
 | `ACCESO_S.svg` | Downloaded picture from draw.io showing state diagram for ACCESO function| Own/co Draw.io |
 | `DIRECCIONAMIENTO_S.svg` | Downloaded picture from draw.io showing state diagram for DIRECCIONAMIENTO function| Own/co Draw.io |
 | `ESCRITURA_S.svg` | Downloaded picture from draw.io showing state diagram for ESCRITURA function| Own/co Draw.io |
