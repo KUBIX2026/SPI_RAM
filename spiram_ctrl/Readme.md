@@ -1550,7 +1550,7 @@ Las señales de la UNIDAD DE CONTROL tienen los mismos nombres que en los diagra
 | `sclk_o` | registro `sclk_o` (dentro de SERIAL) → memorias, pin 6 |
 | `sio_io[3:0]` | `TRI ×4` (dentro de SERIAL) → memorias, pines 5, 2, 3, 7 |
 
-## Correspondencia con el diagrama interno inicial del README
+## Correspondencia con el ![diagrama de bloques inicial planteado](../Images/Expanded_Box.svg) del README: posteriomente modificado y removido del documento.
 
 | Bloque inicial | En qué se convirtió |
 |---|---|
