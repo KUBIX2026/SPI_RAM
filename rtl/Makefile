@@ -15,6 +15,9 @@
 TARGET ?= perip_spiram
 ICE40_SIM_CELLS=./lattice_sim/cells_sim_ecp5.v
 VISOR  ?= google-chrome
+# Dibujante de los .svg: netlist2svg (el de las herramientas del curso) o, si no
+# está instalado, netlistsvg. Se puede forzar con: make svg SVG_RENDER=netlistsvg
+SVG_RENDER ?= $(shell command -v netlist2svg >/dev/null 2>&1 && echo netlist2svg || echo netlistsvg)
 
 # Núcleo del controlador (B0): spiram_ctrl y los módulos que instancia
 NUCLEO = spiram_ctrl.v inicializacion.v acceso.v decodificacion.v direccionamiento.v \
@@ -22,6 +25,8 @@ NUCLEO = spiram_ctrl.v inicializacion.v acceso.v decodificacion.v direccionamien
 
 # Modelos de simulación de la placa (solo los usan los testbenches del diseño completo)
 MODELOS = aps6404l_modelo.v sn74hcs138_modelo.v
+# Modelo de la celda $_TBUF_ que Yosys deja en la netlist para los pines sio_io
+MODELOS_SYN = tbuf_modelo.v
 
 ifeq ($(TARGET), perip_spiram)
     OBJS     = perip_spiram.v $(NUCLEO)
@@ -47,20 +52,24 @@ sim:
 
 sim_post_syn: $(ICE40_SIM_CELLS)
 	yosys -v3 -l synth.log -p 'synth_ecp5 -top $(TARGET) -json $(TARGET).json; write_verilog -attr2comment $(TARGET)_synth.v' $(OBJS)
-	iverilog  -I ./lattice_sim  $(TARGET)_TB.v $(TARGET)_synth.v $(ICE40_SIM_CELLS) $(TB_EXTRA)
+	iverilog  -I ./lattice_sim  $(TARGET)_TB.v $(TARGET)_synth.v $(ICE40_SIM_CELLS) $(MODELOS_SYN) $(TB_EXTRA)
 	vvp a.out
 	gtkwave $(TARGET)_TB.vcd $(TARGET)_sim.gtkw
 
-# Copia los modelos de las celdas ECP5 que trae Yosys (solo si no existen)
+# Biblioteca de celdas: carpeta lattice_sim del curso, copiada sin cambios
+# (femtoRV/basic/rtl/cores/ws2812/lattice_sim). Sus .vh tienen guardas `ifndef;
+# la copia instalada con Yosys no las tiene y declara dos veces los módulos de
+# cells_ff.vh y cells_io.vh, por eso no se usa.
 $(ICE40_SIM_CELLS):
-	mkdir -p lattice_sim
-	cp $$(yosys-config --datdir)/ecp5/cells_sim.v $@
+	@echo "Falta $(ICE40_SIM_CELLS): copie aqui la carpeta lattice_sim del curso"
+	@echo "(femtoRV/basic/rtl/cores/ws2812/lattice_sim)."
+	@exit 1
 
 svg: $(OBJS)
 	rm -rf ${TARGET}.svg ${TARGET}_out.dot ${TARGET}.json
 	yosys -p "prep -top ${TARGET}; memory_map; opt; opt_expr; techmap; abc -g AND,OR,XOR; write_json ${TARGET}.json" ${OBJS}
 	yosys -p "read_verilog ${OBJS}; hierarchy -top ${TARGET}; proc; memory_map; opt; opt_expr; techmap; abc -g AND,OR,XOR; show -format dot -prefix ${TARGET}_out"
-	netlistsvg ${TARGET}.json -o ${TARGET}.svg
+	$(SVG_RENDER) ${TARGET}.json -o ${TARGET}.svg
 	$(VISOR) ${TARGET}.svg
 
 svg_todos:
