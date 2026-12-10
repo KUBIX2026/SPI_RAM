@@ -30,7 +30,7 @@ Cada módulo tiene su `nombre_TB.v` (testbench automático, imprime `PASS` o `FA
 
 El bus CSR de la consola no tiene señales de ocupado (`mem_rbusy` y `mem_wbusy` están fijos en 0 en `SOC.v`), así que la CPU no puede quedarse esperando dentro de un `lw` o un `sw`. Por eso `perip_spiram` envuelve a `spiram_ctrl` con registros, igual que `perip_test` envuelve a `mult_32` en la plantilla. El firmware escribe la dirección y el dato, da la orden y consulta `STATUS` hasta que `BUSY` baje.
 
-**Región asignada:** `0x410000 – 0x41FFFF` (SPI-RAM en el mapa de memoria del curso). El periférico usa `addr[4:0]` y el `rst` es activo en alto: el SoC conecta `!resetn`, como en los demás periféricos.
+**Región asignada:** `0x00410000 – 0x0041FFFF` (SPI-RAM en el mapa de memoria del curso, `2026_1/README.md`). En `basic_circuits/test_peripherals/rtl/SOC.v` de `digital_UN` la selecciona `cs[4]`. El periférico usa `addr[4:0]` y el `rst` es activo en alto: el SoC conecta `!resetn`, como en los demás periféricos.
 
 | Desplazamiento | Registro | Acceso | Descripción |
 |---|---|---|---|
@@ -40,32 +40,18 @@ El bus CSR de la consola no tiene señales de ocupado (`mem_rbusy` y `mem_wbusy`
 | `0x0C` | `RDATA` | R | Última palabra leída. |
 | `0x10` | `STATUS` | R | Bit 0 `BUSY` (orden pendiente o en curso, incluida la inicialización), bit 1 `WBUSY`, bit 2 `RBUSY`. |
 
-Uso desde C (el driver va en `firmware/`):
+Uso desde C, con el driver `hwspiram.c` (en `firmware/` de este repositorio y en `libfemtorv/` de `digital_UN`):
 
 ```c
-#define SPIRAM_BASE   0x410000u
-#define SPIRAM_ADDR   (*(volatile uint32_t *)(SPIRAM_BASE + 0x00u))
-#define SPIRAM_WDATA  (*(volatile uint32_t *)(SPIRAM_BASE + 0x04u))
-#define SPIRAM_CTRL   (*(volatile uint32_t *)(SPIRAM_BASE + 0x08u))
-#define SPIRAM_RDATA  (*(volatile uint32_t *)(SPIRAM_BASE + 0x0Cu))
-#define SPIRAM_STATUS (*(volatile uint32_t *)(SPIRAM_BASE + 0x10u))
+#include <femtorv32.h>                      /* prototipos hw_spiram_* */
+#include "include/peripheral_registers.h"   /* SPIRAM_BASE, offsets y bits */
 
-void spiram_escribir(uint32_t dir, uint32_t dato) {
-    while (SPIRAM_STATUS & 1u) ;      /* espera inicialización u orden anterior */
-    SPIRAM_ADDR  = dir;
-    SPIRAM_WDATA = dato;
-    SPIRAM_CTRL  = 2u;
-    while (SPIRAM_STATUS & 1u) ;
-}
-
-uint32_t spiram_leer(uint32_t dir) {
-    while (SPIRAM_STATUS & 1u) ;
-    SPIRAM_ADDR = dir;
-    SPIRAM_CTRL = 1u;
-    while (SPIRAM_STATUS & 1u) ;
-    return SPIRAM_RDATA;
-}
+uint32_t leido;
+hw_spiram_write_word(0x00800000u, 0xA525A5A5u);   /* memoria 1, primera palabra */
+hw_spiram_read_word(0x00800000u, &leido);         /* espera BUSY = 0 y lee RDATA */
 ```
+
+Las dos funciones esperan `STATUS.BUSY = 0` por sondeo y devuelven `-1` si no baja tras `SPIRAM_WAIT_POLLS` lecturas.
 
 Siempre se transfieren palabras completas de 32 bits. Por eso ya no hace falta el adaptador de escrituras parciales (`mem_wmask`). Si el firmware necesita escribir un byte, lo hace leyendo, modificando y escribiendo la palabra.
 
@@ -125,7 +111,7 @@ En los testbenches, lo que depende de parámetros o de señales internas del dis
 | `escritura_TB` | PAUSA_CEM antes de SERIAL y bytes invertidos en `palabra_tx`. |
 | `lectura_TB` | DUMMY, PAUSA_CEM y RX en orden, y `palabra = swap(sr)`. |
 | `spiram_ctrl_TB` | Controlador con el 138 y las 4 memorias: inicialización, escritura y lectura al inicio, en la mitad y al final de cada memoria, orden de bytes, que cada palabra llegue solo a su memoria, tiempos (encendido, tCPH, tRST, modo 0, CE# < 4 µs). Una segunda copia con `T_CEM_LIM = 12` ejecuta PAUSA_CEM en las 27 transacciones. |
-| `perip_spiram_TB` | Igual que lo haría el firmware por CSR, con la temporización de la FemtoRV32: `BUSY` en la inicialización, orden ignorada mientras está ocupado, lectura de `ADDR`/`WDATA`, escritura y lectura en las 4 memorias. |
+| `perip_spiram_TB` | Igual que lo haría el firmware por CSR, con la temporización de la FemtoRV32: valores tras el reset, `cs = 0` sin efecto, offsets `0x14`–`0x1C` en 0, `RDATA` y `STATUS` de solo lectura, `BUSY` en la inicialización, orden ignorada mientras está ocupado (sin alterar la transacción en curso), `CTRL = 3` escribe y `CTRL = 0` no da orden, lectura de `ADDR`/`WDATA`, escritura y lectura en las 4 memorias. |
 
 Los modelos de la memoria y del 138 cuentan sus propias violaciones de protocolo y de tiempos, y los testbenches del diseño completo las suman a sus errores.
 
@@ -133,7 +119,7 @@ Los modelos de la memoria y del 138 cuentan sus propias violaciones de protocolo
 
 ## Correcciones de diseño encontradas al implementar
 
-Estas dos diferencias con los diagramas actuales salieron de las simulaciones y hay que reflejarlas en los diagramas de estados y de bloques:
+Estas dos diferencias salieron de las simulaciones; ya están en los diagramas de estados (`E7`) y de bloques (`B4`, `B7`, `B0`):
 
 1. **SERIAL guarda también `d_sel`** (registro `d_sel_r`, cargado con `ciclos_ld` en `S_IDLE`). Quien llama solo mantiene `d_sel` durante su estado de llamada, pero `sr_ld` ocurre en `S_LD_TX`, un ciclo después. Sin este registro, `sr` se cargaba con `CERO` y no se transmitía ningún comando: el testbench completo daba 173 errores.
 2. **`wbusy` / `rbusy` incluyen el término `a_init`** (ACCESO en `A_INIT`). INICIALIZACIÓN baja `busy_i` en `I_END`, pero ACCESO llega a `A_IDLE` dos ciclos después. Una petición hecha en ese intervalo se perdía. Ahora:
