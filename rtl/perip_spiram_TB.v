@@ -6,12 +6,20 @@
 // el ciclo siguiente (cs sigue activo); en un sw, cs y wr duran un ciclo.
 // Del lado de los pines están el SN74HCS138 y las cuatro APS6404L.
 // Comprueba, como lo haría el firmware:
+//   - valores tras el reset (ADDR, WDATA, CTRL, RDATA = 0; STATUS = 0x7 en la
+//     inicialización) y d_out = 0 con cs = 0;
+//   - selección: con cs = 0 una escritura no cambia nada; los desplazamientos
+//     0x14 - 0x1C se leen como 0 y sus escrituras se ignoran; RDATA y STATUS
+//     son de solo lectura;
 //   - STATUS.BUSY = 1 durante la inicialización y una orden dada en ese
 //     momento se ignora;
 //   - lectura de ADDR y WDATA;
 //   - escritura y lectura de palabras en las 4 memorias por ADDR, WDATA,
 //     CTRL, STATUS y RDATA; BUSY = 1 justo después de dar la orden;
-//   - órdenes seguidas sin pausa entre ellas.
+//   - órdenes seguidas sin pausa entre ellas;
+//   - CTRL: una orden dada con BUSY = 1 se ignora y cambiar ADDR o WDATA en
+//     ese momento no altera la transacción en curso; CTRL = 3 escribe;
+//     CTRL = 0 no da ninguna orden.
 // =============================================================================
 module perip_spiram_TB;
     localparam ADDR_ADDR = 5'h00, ADDR_WDATA = 5'h04, ADDR_CTRL = 5'h08,
@@ -108,7 +116,7 @@ module perip_spiram_TB;
 
     reg  [24:0] dirs  [0:7];
     reg  [31:0] datos [0:7];
-    integer     i;
+    integer     i, n_antes;
 
     initial begin
         $dumpfile("perip_spiram_TB.vcd");
@@ -122,6 +130,31 @@ module perip_spiram_TB;
         end
         repeat (5) @(posedge clk);
         @(negedge clk) rst = 0;
+
+        // 0) reset, selección y permisos (durante la inicialización)
+        if (d_out !== 32'd0) begin $display("ERROR: d_out = %h tras el reset", d_out); errores = errores + 1; end
+        csr_leer(ADDR_ADDR, dato);   if (dato !== 32'd0) begin $display("ERROR: ADDR = %h tras el reset", dato); errores = errores + 1; end
+        csr_leer(ADDR_WDATA, dato);  if (dato !== 32'd0) begin $display("ERROR: WDATA = %h tras el reset", dato); errores = errores + 1; end
+        csr_leer(ADDR_CTRL, dato);   if (dato !== 32'd0) begin $display("ERROR: CTRL = %h tras el reset", dato); errores = errores + 1; end
+        csr_leer(ADDR_RDATA, dato);  if (dato !== 32'd0) begin $display("ERROR: RDATA = %h tras el reset", dato); errores = errores + 1; end
+        csr_leer(ADDR_STATUS, dato); if (dato !== 32'd7) begin $display("ERROR: STATUS = %h en la inicializacion (esperado 7)", dato); errores = errores + 1; end
+        // escritura con cs = 0: ningún registro cambia y d_out vale 0
+        @(negedge clk);  cs = 0;  wr = 1;  addr = ADDR_ADDR;  d_in = 32'h0000_0ABC;
+        @(negedge clk);  wr = 0;  addr = 0;  d_in = 0;
+        if (d_out !== 32'd0) begin $display("ERROR: d_out = %h con cs = 0", d_out); errores = errores + 1; end
+        csr_leer(ADDR_ADDR, dato);   if (dato !== 32'd0) begin $display("ERROR: una escritura con cs = 0 cambio ADDR (%h)", dato); errores = errores + 1; end
+        // desplazamientos sin registro: se leen como 0 y sus escrituras se ignoran
+        csr_escribir(5'h14, 32'hFFFF_FFFF);  csr_escribir(5'h18, 32'hFFFF_FFFF);  csr_escribir(5'h1C, 32'hFFFF_FFFF);
+        csr_leer(5'h14, dato);  if (dato !== 32'd0) begin $display("ERROR: 0x14 = %h", dato); errores = errores + 1; end
+        csr_leer(5'h18, dato);  if (dato !== 32'd0) begin $display("ERROR: 0x18 = %h", dato); errores = errores + 1; end
+        csr_leer(5'h1C, dato);  if (dato !== 32'd0) begin $display("ERROR: 0x1C = %h", dato); errores = errores + 1; end
+        csr_leer(ADDR_ADDR, dato);   if (dato !== 32'd0) begin $display("ERROR: escribir 0x14-0x1C cambio ADDR (%h)", dato); errores = errores + 1; end
+        csr_leer(ADDR_WDATA, dato);  if (dato !== 32'd0) begin $display("ERROR: escribir 0x14-0x1C cambio WDATA (%h)", dato); errores = errores + 1; end
+        // RDATA y STATUS son de solo lectura
+        csr_escribir(ADDR_RDATA, 32'hFFFF_FFFF);
+        csr_escribir(ADDR_STATUS, 32'h0000_0000);
+        csr_leer(ADDR_RDATA, dato);  if (dato !== 32'd0) begin $display("ERROR: se pudo escribir RDATA (%h)", dato); errores = errores + 1; end
+        csr_leer(ADDR_STATUS, dato); if (dato !== 32'd7) begin $display("ERROR: se pudo escribir STATUS (%h)", dato); errores = errores + 1; end
 
         // 1) durante la inicialización: BUSY = 1 y las órdenes se ignoran
         csr_leer(ADDR_STATUS, st);
@@ -160,9 +193,35 @@ module perip_spiram_TB;
             errores = errores + 1;
         end
 
+        // 5) CTRL con BUSY = 1, CTRL = 3 y CTRL = 0
+        esperar_libre;
+        n_antes = m1.n_escritos;
+        csr_escribir(ADDR_ADDR, {7'd0, 25'h080_0100});        // memoria 1
+        csr_escribir(ADDR_WDATA, 32'h1111_2222);
+        csr_escribir(ADDR_CTRL, CMD_ESCRIBIR);
+        csr_escribir(ADDR_ADDR, {7'd0, 25'h080_0200});        // con BUSY = 1
+        csr_escribir(ADDR_WDATA, 32'h3333_4444);
+        csr_escribir(ADDR_CTRL, CMD_ESCRIBIR);                 // se ignora
+        esperar_libre;
+        if (m1.n_escritos - n_antes != 4) begin $display("ERROR: una orden con BUSY = 1 no se ignoro (%0d bytes escritos)", m1.n_escritos - n_antes); errores = errores + 1; end
+        ram_leer(25'h080_0100, dato);
+        if (dato !== 32'h1111_2222) begin $display("ERROR: cambiar ADDR/WDATA con BUSY = 1 altero la escritura (%h)", dato); errores = errores + 1; end
+        n_antes = m3.n_escritos;
+        esperar_libre;
+        csr_escribir(ADDR_ADDR, {7'd0, 25'h180_0040});        // memoria 3
+        csr_escribir(ADDR_WDATA, 32'h0BAD_CAFE);
+        csr_escribir(ADDR_CTRL, 32'h3);                        // los dos bits: escribe
+        esperar_libre;
+        if (m3.n_escritos - n_antes != 4) begin $display("ERROR: CTRL = 3 no escribio"); errores = errores + 1; end
+        ram_leer(25'h180_0040, dato);
+        if (dato !== 32'h0BAD_CAFE) begin $display("ERROR: CTRL = 3 escribio %h", dato); errores = errores + 1; end
+        csr_escribir(ADDR_CTRL, 32'h0);                        // sin orden
+        csr_leer(ADDR_STATUS, st);
+        if (st !== 32'd0) begin $display("ERROR: CTRL = 0 dio una orden (STATUS = %h)", st); errores = errores + 1; end
+
         errores = errores + m0.errores + m1.errores + m2.errores + m3.errores + dec.errores;
 
-        if (errores == 0) $display("PASS: perip_spiram escribe y lee las 4 memorias por CSR (ADDR, WDATA, CTRL, STATUS, RDATA)");
+        if (errores == 0) $display("PASS: perip_spiram: reset, seleccion, permisos y escritura/lectura de las 4 memorias por CSR");
         else              $display("FAIL: perip_spiram, %0d errores", errores);
         $finish;
     end

@@ -3,7 +3,8 @@
 // =============================================================================
 // perip_spiram.v
 // Periférico SPI-RAM de la consola: envoltorio CSR de spiram_ctrl.
-// Región asignada: 0x410000 - 0x41FFFF (cs2 del decodificador del SoC).
+// Región asignada: 0x00410000 - 0x0041FFFF (mapa de 2026_1/README.md). En
+// basic_circuits/test_peripherals/rtl/SOC.v la selecciona cs[4].
 //
 // El bus CSR del SoC no tiene señales de ocupado (mem_rbusy = mem_wbusy = 0),
 // así que la CPU no puede esperar dentro de un lw/sw. La lectura o escritura
@@ -15,12 +16,17 @@
 //                              (bits [1:0] ignorados: palabras alineadas)
 //   0x04     WDATA     R/W     palabra a escribir
 //   0x08     CTRL      R/W     escribir 1 en bit 0 = leer, en bit 1 = escribir
-//                              (se ignora si BUSY = 1); al leer, devuelve la
-//                              orden pendiente
+//                              (con los dos bits, escribe; se ignora si
+//                              BUSY = 1); al leer, devuelve la orden pendiente
 //   0x0C     RDATA     R       última palabra leída
 //   0x10     STATUS    R       bit 0 BUSY (orden pendiente o en curso,
 //                              incluida la inicialización), bit 1 WBUSY,
 //                              bit 2 RBUSY
+//
+// Con cs = 0, o con un desplazamiento fuera de la tabla (0x14 - 0x1C), las
+// escrituras no cambian nada y d_out vale 0. Solo se decodifican addr[4:0]:
+// dentro de la región, la tabla se repite cada 32 bytes. Las escrituras son
+// siempre de palabra completa (wr = |mem_wmask): usar sw, no sb ni sh.
 //
 // Igual que perip_test / perip_uart: decodificador de direcciones (s),
 // registros de escritura (s[i] & wr), el núcleo y un MUX registrado hacia
