@@ -1,0 +1,32 @@
+[*]
+[*] GTKWave Analyzer save file
+[*]
+[dumpfile] "vigilante_cem_TB.vcd"
+[savefile] "vigilante_cem_sim.gtkw"
+[timestart] 0
+[size] 1500 850
+[pos] -1 -1
+[treeopen] vigilante_cem_TB.
+[sst_width] 260
+[signals_width] 300
+[sst_expanded] 1
+@200
+-Entrada y salida
+@28
+vigilante_cem_TB.clk
+vigilante_cem_TB.reset
+vigilante_cem_TB.ce_n_o
+vigilante_cem_TB.t_cem
+@200
+-CTRL_VIGILANTE (0 V_REPOSO, 1 V_CUENTA, 2 V_LIMITE)
+@24
+vigilante_cem_TB.dut.estado[1:0]
+@28
+vigilante_cem_TB.dut.cem_clr
+vigilante_cem_TB.dut.cem_inc
+@200
+-Datapath
+@24
+vigilante_cem_TB.dut.cem_cnt[6:0]
+@28
+vigilante_cem_TB.dut.z_cem

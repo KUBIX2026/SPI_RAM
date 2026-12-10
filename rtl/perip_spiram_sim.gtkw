@@ -1,0 +1,92 @@
+[*]
+[*] GTKWave Analyzer save file
+[*]
+[dumpfile] "perip_spiram_TB.vcd"
+[savefile] "perip_spiram_sim.gtkw"
+[timestart] 0
+[size] 1500 850
+[pos] -1 -1
+[treeopen] perip_spiram_TB.
+[sst_width] 260
+[signals_width] 300
+[sst_expanded] 1
+@200
+-Bus CSR
+@28
+perip_spiram_TB.clk
+perip_spiram_TB.rst
+perip_spiram_TB.cs
+@22
+perip_spiram_TB.addr[4:0]
+@28
+perip_spiram_TB.rd
+perip_spiram_TB.wr
+@22
+perip_spiram_TB.d_in[31:0]
+perip_spiram_TB.d_out[31:0]
+@200
+-Registros CSR
+@22
+perip_spiram_TB.dut.s[4:0]
+perip_spiram_TB.dut.reg_addr[24:0]
+perip_spiram_TB.dut.reg_wdata[31:0]
+@28
+perip_spiram_TB.dut.pend
+perip_spiram_TB.dut.pend_we
+perip_spiram_TB.dut.wbusy
+perip_spiram_TB.dut.rbusy
+@22
+perip_spiram_TB.dut.rdata[31:0]
+@200
+-Pines: 138 y memorias
+@28
+perip_spiram_TB.ce_n_o
+@24
+perip_spiram_TB.sel_o[1:0]
+@22
+perip_spiram_TB.y_n[7:0]
+@28
+perip_spiram_TB.sclk_o
+@22
+perip_spiram_TB.sio[3:0]
+@200
+-Estados: INICIALIZACION (13 = I_DONE), ACCESO (1 = A_IDLE)
+@24
+perip_spiram_TB.dut.u_spiram_ctrl.u_inicializacion.estado[3:0]
+perip_spiram_TB.dut.u_spiram_ctrl.u_acceso.estado[3:0]
+@200
+-Estados: DIRECCIONAMIENTO, ESCRITURA, LECTURA, PAUSA_CEM
+@24
+perip_spiram_TB.dut.u_spiram_ctrl.u_direccionamiento.estado[1:0]
+perip_spiram_TB.dut.u_spiram_ctrl.u_escritura.estado[2:0]
+perip_spiram_TB.dut.u_spiram_ctrl.u_lectura.estado[2:0]
+perip_spiram_TB.dut.u_spiram_ctrl.u_pausa_cem.estado[3:0]
+@200
+-Estados: SERIAL, ESPERA, RELOJ, VIGILANTE_CEM
+@24
+perip_spiram_TB.dut.u_spiram_ctrl.u_serial.estado[2:0]
+perip_spiram_TB.dut.u_spiram_ctrl.u_espera.estado[1:0]
+@28
+perip_spiram_TB.dut.u_spiram_ctrl.u_reloj.estado
+@24
+perip_spiram_TB.dut.u_spiram_ctrl.u_vigilante_cem.estado[1:0]
+@200
+-Llamadas a los metodos
+@28
+perip_spiram_TB.dut.u_spiram_ctrl.start
+perip_spiram_TB.dut.u_spiram_ctrl.DONE
+@24
+perip_spiram_TB.dut.u_spiram_ctrl.d_sel[2:0]
+@28
+perip_spiram_TB.dut.u_spiram_ctrl.t_go
+perip_spiram_TB.dut.u_spiram_ctrl.T_DONE
+@24
+perip_spiram_TB.dut.u_spiram_ctrl.t_sel[1:0]
+@200
+-Registros compartidos y avisos
+@28
+perip_spiram_TB.dut.u_spiram_ctrl.qpi
+perip_spiram_TB.dut.u_spiram_ctrl.t_cem
+@22
+perip_spiram_TB.dut.u_spiram_ctrl.u_serial.sr[31:0]
+perip_spiram_TB.dut.u_spiram_ctrl.u_lectura.palabra[31:0]

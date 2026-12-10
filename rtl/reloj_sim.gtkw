@@ -1,0 +1,39 @@
+[*]
+[*] GTKWave Analyzer save file
+[*]
+[dumpfile] "reloj_TB.vcd"
+[savefile] "reloj_sim.gtkw"
+[timestart] 0
+[size] 1500 850
+[pos] -1 -1
+[treeopen] reloj_TB.
+[sst_width] 260
+[signals_width] 300
+[sst_expanded] 1
+@200
+-Entradas y salida
+@28
+reloj_TB.clk
+reloj_TB.reset
+reloj_TB.en
+reloj_TB.tick1
+@200
+-CTRL_RELOJ (0 R_STOP, 1 R_RUN)
+@28
+reloj_TB.dut.estado
+reloj_TB.dut.div_clr
+reloj_TB.dut.div_en
+reloj_TB.dut.tick_en
+@200
+-Datapath
+@24
+reloj_TB.dut.div_cnt[3:0]
+@28
+reloj_TB.dut.tc
+reloj_TB.dut.sclk_tick
+@200
+-Copia con DIV_H = 3
+@28
+reloj_TB.tick3
+@24
+reloj_TB.dut3.div_cnt[3:0]

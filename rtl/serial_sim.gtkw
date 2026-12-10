@@ -1,0 +1,58 @@
+[*]
+[*] GTKWave Analyzer save file
+[*]
+[dumpfile] "serial_TB.vcd"
+[savefile] "serial_sim.gtkw"
+[timestart] 0
+[size] 1500 850
+[pos] -1 -1
+[treeopen] serial_TB.
+[sst_width] 260
+[signals_width] 300
+[sst_expanded] 1
+@200
+-Llamada
+@28
+serial_TB.clk
+serial_TB.reset
+serial_TB.start
+@24
+serial_TB.dir[1:0]
+serial_TB.d_sel[2:0]
+serial_TB.ciclos[3:0]
+@28
+serial_TB.qpi
+serial_TB.DONE
+@200
+-RELOJ
+@28
+serial_TB.en
+serial_TB.sclk_tick
+@200
+-Pines
+@28
+serial_TB.sclk_o
+@22
+serial_TB.sio_io[3:0]
+@200
+-CTRL_SERIAL estados: 0 S_IDLE 1 S_LD_TX 2 S_LD_RX 3 S_LO 4 S_HI 5 S_FIN 6 S_END
+@24
+serial_TB.dut.estado[2:0]
+@200
+-Datapath
+@24
+serial_TB.dut.ciclos_r[3:0]
+serial_TB.dut.d_sel_r[2:0]
+serial_TB.dut.cnt[3:0]
+@28
+serial_TB.dut.z_last
+@22
+serial_TB.dut.sr[31:0]
+serial_TB.dut.sio_out[3:0]
+serial_TB.dut.oe[3:0]
+@200
+-Lo que ve la memoria
+@22
+serial_TB.capt[31:0]
+@24
+serial_TB.nflancos[31:0]

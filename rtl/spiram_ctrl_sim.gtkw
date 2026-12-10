@@ -1,0 +1,80 @@
+[*]
+[*] GTKWave Analyzer save file
+[*]
+[dumpfile] "spiram_ctrl_TB.vcd"
+[savefile] "spiram_ctrl_sim.gtkw"
+[timestart] 0
+[size] 1500 850
+[pos] -1 -1
+[treeopen] spiram_ctrl_TB.
+[sst_width] 260
+[signals_width] 300
+[sst_expanded] 1
+@200
+-CPU
+@28
+spiram_ctrl_TB.clk
+spiram_ctrl_TB.reset
+spiram_ctrl_TB.cs
+spiram_ctrl_TB.rd
+spiram_ctrl_TB.wr
+@22
+spiram_ctrl_TB.addr[24:0]
+spiram_ctrl_TB.wdata[31:0]
+spiram_ctrl_TB.rdata[31:0]
+@28
+spiram_ctrl_TB.wbusy
+spiram_ctrl_TB.rbusy
+@200
+-Pines: 138 y memorias (y_n[3:0] = CE# de las memorias 3..0)
+@28
+spiram_ctrl_TB.ce_n_o
+@24
+spiram_ctrl_TB.sel_o[1:0]
+@22
+spiram_ctrl_TB.y_n[7:0]
+@28
+spiram_ctrl_TB.sclk_o
+@22
+spiram_ctrl_TB.sio[3:0]
+@200
+-Estados: INICIALIZACION (13 = I_DONE), ACCESO (1 = A_IDLE)
+@24
+spiram_ctrl_TB.dut.u_inicializacion.estado[3:0]
+spiram_ctrl_TB.dut.u_acceso.estado[3:0]
+@200
+-Estados: DIRECCIONAMIENTO, ESCRITURA, LECTURA, PAUSA_CEM
+@24
+spiram_ctrl_TB.dut.u_direccionamiento.estado[1:0]
+spiram_ctrl_TB.dut.u_escritura.estado[2:0]
+spiram_ctrl_TB.dut.u_lectura.estado[2:0]
+spiram_ctrl_TB.dut.u_pausa_cem.estado[3:0]
+@200
+-Estados: SERIAL, ESPERA, RELOJ, VIGILANTE_CEM
+@24
+spiram_ctrl_TB.dut.u_serial.estado[2:0]
+spiram_ctrl_TB.dut.u_espera.estado[1:0]
+@28
+spiram_ctrl_TB.dut.u_reloj.estado
+@24
+spiram_ctrl_TB.dut.u_vigilante_cem.estado[1:0]
+@200
+-Llamadas a los metodos
+@28
+spiram_ctrl_TB.dut.start
+spiram_ctrl_TB.dut.DONE
+@24
+spiram_ctrl_TB.dut.d_sel[2:0]
+@28
+spiram_ctrl_TB.dut.t_go
+spiram_ctrl_TB.dut.T_DONE
+@24
+spiram_ctrl_TB.dut.t_sel[1:0]
+@200
+-Registros compartidos y avisos
+@28
+spiram_ctrl_TB.dut.qpi
+spiram_ctrl_TB.dut.t_cem
+@22
+spiram_ctrl_TB.dut.u_serial.sr[31:0]
+spiram_ctrl_TB.dut.u_lectura.palabra[31:0]

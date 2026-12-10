@@ -1,0 +1,70 @@
+[*]
+[*] GTKWave Analyzer save file
+[*]
+[dumpfile] "acceso_TB.vcd"
+[savefile] "acceso_sim.gtkw"
+[timestart] 0
+[size] 1500 850
+[pos] -1 -1
+[treeopen] acceso_TB.
+[sst_width] 260
+[signals_width] 300
+[sst_expanded] 1
+@200
+-CPU
+@28
+acceso_TB.clk
+acceso_TB.reset
+acceso_TB.cs
+acceso_TB.rd
+acceso_TB.wr
+@22
+acceso_TB.addr[24:0]
+acceso_TB.wdata[31:0]
+acceso_TB.rdata[31:0]
+@28
+acceso_TB.wbusy
+acceso_TB.rbusy
+@200
+-INICIALIZACION
+@28
+acceso_TB.busy_i
+acceso_TB.init_done
+@200
+-CTRL_ACCESO (0 INIT 1 IDLE 2 SEL 3 CE 4 CE_W 5 OP 6 OP_W 7 DIR 8 DIR_W 9 ESC 10 ESC_W 11 LEC 12 LEC_W 13 RD 14 CLOSE 15 CPH_W)
+@24
+acceso_TB.dut.estado[3:0]
+@200
+-Datapath
+@28
+acceso_TB.dut.req
+@22
+acceso_TB.addr_r[24:0]
+acceso_TB.wdata_r[31:0]
+@28
+acceso_TB.we_r
+@22
+acceso_TB.dut.OP[7:0]
+@24
+acceso_TB.sel[1:0]
+@200
+-Ordenes
+@28
+acceso_TB.sel_ld_dec
+acceso_TB.ce_on
+acceso_TB.ce_off
+acceso_TB.t_go
+@24
+acceso_TB.t_sel[1:0]
+@28
+acceso_TB.T_DONE
+acceso_TB.start
+acceso_TB.DONE
+acceso_TB.go_dir
+acceso_TB.done_dir
+acceso_TB.go_esc
+acceso_TB.done_esc
+acceso_TB.go_lec
+acceso_TB.done_lec
+@22
+acceso_TB.palabra[31:0]

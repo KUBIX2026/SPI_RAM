@@ -1,0 +1,47 @@
+[*]
+[*] GTKWave Analyzer save file
+[*]
+[dumpfile] "pausa_cem_TB.vcd"
+[savefile] "pausa_cem_sim.gtkw"
+[timestart] 0
+[size] 1500 850
+[pos] -1 -1
+[treeopen] pausa_cem_TB.
+[sst_width] 260
+[signals_width] 300
+[sst_expanded] 1
+@200
+-Llamada
+@28
+pausa_cem_TB.clk
+pausa_cem_TB.reset
+pausa_cem_TB.go_pau
+pausa_cem_TB.t_cem
+pausa_cem_TB.we_r
+pausa_cem_TB.done_pau
+@200
+-CTRL_PAUSA (0 IDLE 1 CEOFF 2 CPH_W 3 CEON 4 DEC_W 5 OP 6 OP_W 7 DIR 8 DIR_W 9 DUM 10 DUM_W 11 FIN)
+@24
+pausa_cem_TB.dut.estado[3:0]
+@200
+-ce_n_o y ESPERA
+@28
+pausa_cem_TB.ce_off
+pausa_cem_TB.ce_on
+pausa_cem_TB.t_go
+@24
+pausa_cem_TB.t_sel[1:0]
+@28
+pausa_cem_TB.T_DONE
+@200
+-SERIAL y DIRECCIONAMIENTO
+@28
+pausa_cem_TB.start
+@24
+pausa_cem_TB.dir[1:0]
+pausa_cem_TB.d_sel[2:0]
+pausa_cem_TB.ciclos[3:0]
+@28
+pausa_cem_TB.DONE
+pausa_cem_TB.go_dir
+pausa_cem_TB.done_dir

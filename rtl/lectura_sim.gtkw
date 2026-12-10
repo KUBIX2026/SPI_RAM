@@ -1,0 +1,40 @@
+[*]
+[*] GTKWave Analyzer save file
+[*]
+[dumpfile] "lectura_TB.vcd"
+[savefile] "lectura_sim.gtkw"
+[timestart] 0
+[size] 1500 850
+[pos] -1 -1
+[treeopen] lectura_TB.
+[sst_width] 260
+[signals_width] 300
+[sst_expanded] 1
+@200
+-Llamada
+@28
+lectura_TB.clk
+lectura_TB.reset
+lectura_TB.go_lec
+lectura_TB.done_lec
+@200
+-CTRL_LEC (0 L_IDLE 1 L_DUM 2 L_DUM_W 3 L_PAU 4 L_PAU_W 5 L_RX 6 L_RX_W 7 L_FIN)
+@24
+lectura_TB.dut.estado[2:0]
+@200
+-PAUSA_CEM y SERIAL
+@28
+lectura_TB.go_pau
+lectura_TB.done_pau
+lectura_TB.start
+@24
+lectura_TB.dir[1:0]
+lectura_TB.d_sel[2:0]
+lectura_TB.ciclos[3:0]
+@28
+lectura_TB.DONE
+@200
+-Datos
+@22
+lectura_TB.sr[31:0]
+lectura_TB.palabra[31:0]

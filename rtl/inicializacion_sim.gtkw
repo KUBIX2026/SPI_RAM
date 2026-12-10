@@ -1,0 +1,59 @@
+[*]
+[*] GTKWave Analyzer save file
+[*]
+[dumpfile] "inicializacion_TB.vcd"
+[savefile] "inicializacion_sim.gtkw"
+[timestart] 0
+[size] 1500 850
+[pos] -1 -1
+[treeopen] inicializacion_TB.
+[sst_width] 260
+[signals_width] 300
+[sst_expanded] 1
+@200
+-Estado general
+@28
+inicializacion_TB.clk
+inicializacion_TB.reset
+inicializacion_TB.busy_i
+inicializacion_TB.init_done
+@200
+-CTRL_INIT (0 RESET 1 PWR 2 PWR_W 3 SEL 4 CE 5 CE_W 6 TX 7 TX_W 8 CEOFF 9 GAP_W 10 KINC 11 CHIP 12 END 13 DONE)
+@24
+inicializacion_TB.dut.estado[3:0]
+@200
+-Datapath
+@24
+inicializacion_TB.dut.k[1:0]
+inicializacion_TB.dut.chip_r[1:0]
+@28
+inicializacion_TB.dut.z_k
+inicializacion_TB.dut.z_chip
+@22
+inicializacion_TB.dato_cmd[31:0]
+@200
+-Registros compartidos
+@28
+inicializacion_TB.ce_on
+inicializacion_TB.ce_off
+inicializacion_TB.sel_ld_chip
+inicializacion_TB.sel_clr
+@24
+inicializacion_TB.chip[1:0]
+@28
+inicializacion_TB.qpi_set
+@200
+-ESPERA y SERIAL
+@28
+inicializacion_TB.t_go
+@24
+inicializacion_TB.t_sel[1:0]
+@28
+inicializacion_TB.T_DONE
+inicializacion_TB.start
+@24
+inicializacion_TB.dir[1:0]
+inicializacion_TB.d_sel[2:0]
+inicializacion_TB.ciclos[3:0]
+@28
+inicializacion_TB.DONE

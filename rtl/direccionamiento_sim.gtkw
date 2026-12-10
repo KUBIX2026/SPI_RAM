@@ -1,0 +1,36 @@
+[*]
+[*] GTKWave Analyzer save file
+[*]
+[dumpfile] "direccionamiento_TB.vcd"
+[savefile] "direccionamiento_sim.gtkw"
+[timestart] 0
+[size] 1500 850
+[pos] -1 -1
+[treeopen] direccionamiento_TB.
+[sst_width] 260
+[signals_width] 300
+[sst_expanded] 1
+@200
+-Llamada
+@28
+direccionamiento_TB.clk
+direccionamiento_TB.reset
+direccionamiento_TB.go_dir
+direccionamiento_TB.done_dir
+@22
+direccionamiento_TB.addr_r[24:0]
+direccionamiento_TB.dato_a[31:0]
+@200
+-CTRL_DIR (0 D_IDLE, 1 D_TX, 2 D_TX_W, 3 D_FIN)
+@24
+direccionamiento_TB.dut.estado[1:0]
+@200
+-SERIAL
+@28
+direccionamiento_TB.start
+@24
+direccionamiento_TB.dir[1:0]
+direccionamiento_TB.d_sel[2:0]
+direccionamiento_TB.ciclos[3:0]
+@28
+direccionamiento_TB.DONE

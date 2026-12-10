@@ -1,0 +1,37 @@
+[*]
+[*] GTKWave Analyzer save file
+[*]
+[dumpfile] "espera_TB.vcd"
+[savefile] "espera_sim.gtkw"
+[timestart] 0
+[size] 1500 850
+[pos] -1 -1
+[treeopen] espera_TB.
+[sst_width] 260
+[signals_width] 300
+[sst_expanded] 1
+@200
+-Llamada
+@28
+espera_TB.clk
+espera_TB.reset
+espera_TB.t_go
+@24
+espera_TB.t_sel[1:0]
+@28
+espera_TB.T_DONE
+@200
+-CTRL_ESPERA (0 E_IDLE, 1 E_CNT, 2 E_FIN)
+@24
+espera_TB.dut.estado[1:0]
+@28
+espera_TB.dut.tlim_ld
+espera_TB.dut.t_clr
+espera_TB.dut.t_inc
+@200
+-Datapath
+@24
+espera_TB.dut.T[11:0]
+espera_TB.dut.cnt_t[11:0]
+@28
+espera_TB.dut.z_t
