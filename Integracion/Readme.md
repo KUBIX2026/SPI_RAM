@@ -479,7 +479,7 @@ las SIO en 48, 49, 31 y 32, SCLK en 77 y /SS, CS0, CS1 en 38, 37 y 39.
 
 ## 11. Referencias
 
-- Controlador y su documentación: [`../rtl`](../rtl) y [`../README.md`](../README.md)
+- Controlador y su documentación: [`../cores/spiram/rtl`](../cores/spiram/rtl) y [`../README.md`](../README.md)
   de este repositorio.
 - Adaptador: [`rtl/cores/spiram/README.md`](rtl/cores/spiram/README.md).
 - Consola: [KUBIX2026/KUBIX](https://github.com/KUBIX2026/KUBIX), en especial
