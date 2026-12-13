@@ -1,0 +1,2626 @@
+diff --git a/README.md b/README.md
+index 252f1cd..62f4ee8 100644
+--- a/README.md
++++ b/README.md
+@@ -41,7 +41,7 @@ ocupa una ventana alineada a 64 KB**. La dirección base termina en `0000`.
+ | UART | `0x00400000` | `cs[5]` | Activo |
+ | HUB75 | `0x00470000` | `cs[8]` | Activo |
+ | NES | `0x00490000` | `cs[9]` | Activo (`peripheral_nes`) |
+-| RAM | por defecto | `cs[0]` | 8 KB (2048 palabras de 32 bits) |
++| RAM | por defecto | `cs[0]` | BRAM de 8 KB (2048 palabras de 32 bits); con `-DSPIRAM` (Tang Nano 9K), la SPI-RAM (ver 1.2) |
+ 
+ Puntos importantes del modelo:
+ 
+@@ -73,6 +73,68 @@ void __attribute__((interrupt)) isr(void) {
+   /* ... encolar el evento ... */
+ }
+ ```
++
++### 1.2 La SPI-RAM como RAM del procesador (`-DSPIRAM`)
++
++En la Tang Nano 9K, la RAM del procesador es la SPI-RAM del grupo SPI_RAM:
++4 memorias APS6404L de 8 MB en modo QPI con un SN74HCS138
++([KUBIX2026/SPI_RAM](https://github.com/KUBIX2026/SPI_RAM)). La pila, las
++variables y el código `.fastcode` viven ahí; el código sigue corriendo desde la
++flash. Los juegos no cambian.
++
++| Qué | Dónde |
++|---|---|
++| Activarlo | `-DSPIRAM` al leer los fuentes; `boards/gowin/tang_nano_9k.mk` lo pone en `NANO9K_DEFINES` (con `NANO9K_DEFINES=` vuelve la BRAM). Las demás placas siguen con la BRAM. |
++| Núcleo | `rtl/cores/spiram/`: los 12 archivos de `spiram_ctrl`, copiados sin cambios de KUBIX2026/SPI_RAM (commit 4311d36). |
++| Conexión al bus | `rtl/cores/spiram/spiram_mem.v` (nuevo), instanciado en `SOC.v` en lugar de la BRAM. |
++| Pines | `boards/gowin/kubix_tang_nano_9k.cst`, sección SPI-RAM. |
++| Pruebas | `make sim_spiram_mem` y `make sim_quark_flash_spiram` (desde `rtl/`); `firmware/PROGRAMS/spiram_test.c`. |
++
++Cómo funciona:
++
++- Ventana: la de la RAM (`cs[0]`, todo lo que no es flash ni periférico). La
++  CPU direcciona 24 bits y el bit 23 elige la flash, así que la RAM queda en
++  la memoria 0 de la SPI-RAM; el código puede usar `0x000000`-`0x3FFFFF`
++  (4 MB, por debajo de la UART). Los enlazadores actuales declaran 128 KB
++  (`0x20000`), que ahora son reales: con la BRAM se repetían cada 8 KB.
++- Espera: cada acceso es una trama QPI. `spiram_mem` sube `ram_busy`, que va a
++  `mem_rbusy` (junto con la flash) y a `mem_wbusy`, y la CPU espera. En
++  simulación, a 27 MHz: hasta 80 ciclos un `lw`, 63 un `sw`.
++- Escrituras de 8 y 16 bits: `spiram_ctrl` escribe palabras de 32 bits, así que
++  un `sb` o `sh` se hace como lectura, mezcla y escritura (hasta 141 ciclos).
++- Arranque: tras el reset, la SPI-RAM se inicializa unos 165 µs. Un acceso en
++  ese tiempo espera; `spiram_mem` guarda la petición y la entrega después
++  (`spiram_ctrl` ignora las peticiones durante la inicialización).
++- Rendimiento con los juegos (`main.c`, simulación de 592 ms): el menú hace las
++  mismas 12288 escrituras al panel que con la BRAM, en el mismo orden, y
++  termina de dibujarse a los 337,3 ms (336,4 ms con la BRAM); la imagen final
++  del panel es idéntica. El menú casi no usa la RAM; el tiempo se va sobre todo
++  en leer instrucciones de la flash.
++
++Pines: provisionales. Están en la sección SPI-RAM de
++`boards/gowin/kubix_tang_nano_9k.cst`, junto con la asignación recomendada (la
++que se probó en placa). Confirmarlos con la serigrafía antes de conectar.
++
++Alimentación: el módulo es de 3,3 V (APS6404L-3SQR). Puede alimentarse desde
++otra fuente para no cargar la placa, pero siempre con la tierra común con la
++Tang Nano 9K. Cableado (lecciones de la prueba en placa del grupo SPI_RAM):
++jumpers cortos; datos, control y SCLK por separado (sin cinta común); un
++retorno de tierra junto a las SIO.
++
++Reset: el botón de reset reinicia el SoC y el controlador vuelve a
++inicializar las memorias, que siguen encendidas en modo QPI; en la prueba en
++placa, después de presionar reset `spiram_test` volvió a dar todo OK. Si la
++RAM dejara de responder, apagar y encender el módulo.
++
++Consola serie en la Tang Nano 9K: el puente USB de la placa no siempre toma
++la velocidad que pide picocom. Antes de abrirla, y otra vez cada vez que corre
++openFPGALoader:
++
++```bash
++sudo sh -c 'stty -F /dev/ttyUSB1 9600; stty -F /dev/ttyUSB1 57600 raw -echo; timeout 1 cat /dev/ttyUSB1 > /dev/null'
++sudo picocom -b 57600 /dev/ttyUSB1
++```
++
+ ---
+ 
+ ## 2. Añadir un periférico nuevo desde el software
+@@ -352,7 +414,9 @@ Los valores por defecto están en `firmware/config.mk`:
+ 
+ La BRAM actual del SoC es `ADDR_WIDTH=11` en `rtl/SOC.v`, es decir,
+ 2048 palabras × 4 bytes = **8192 bytes**. `firmware/CRT/baremetal.ld` también
+-declara `LENGTH = 8K`. Si cambias uno, cambia el otro.
++declara `LENGTH = 8K`. Si cambias uno, cambia el otro. Con `-DSPIRAM` (sección
++1.2) la RAM es la SPI-RAM: `RAM_SIZE` y `firmware.hex` ya no inicializan nada,
++y el programa llega por la flash.
+ 
+ Valores de `BOARD` con enlazador disponible:
+ 
+@@ -443,6 +507,7 @@ Después, desde `rtl/`, ejecuta el objetivo de la placa correspondiente
+ ## 5. Referencias rápidas en el repositorio
+ 
+ - Modelo MMIO y decodificador: `rtl/SOC.v`.
++- SPI-RAM como RAM: `rtl/cores/spiram/` (README y `spiram_mem.v`), sección 1.2.
+ - Periférico de referencia: `rtl/cores/nes/perip_nes.v`.
+ - Mapa de bases para C: `firmware/LIBFEMTORV32/HardwareConfig_bits.h`.
+ - Mapa extendido/legado: `firmware/PROGRAMS/include/peripheral_registers.h`.
+diff --git a/firmware/CRT/spiflash_testbench.ld b/firmware/CRT/spiflash_testbench.ld
+index ed52e06..efc3587 100644
+--- a/firmware/CRT/spiflash_testbench.ld
++++ b/firmware/CRT/spiflash_testbench.ld
+@@ -49,7 +49,10 @@ SECTIONS {
+ 	*/libfemtorv32.a:ssd1351_1331.o(.text) 
+ 
+         /* timing */
+-	wait_cycles.o(.text)
++	/* Con la ruta de la librería: escrito solo como "wait_cycles.o", GNU ld
++	   lo busca como archivo suelto en la carpeta del programa y falla con
++	   "cannot find wait_cycles.o". */
++	*/libfemtorv32.a:wait_cycles.o(.text)
+ 
+         . = ALIGN(4);
+         _edata = .;        /* define a global symbol at data end; used by startup code in order to initialise the .data section in RAM */
+diff --git a/firmware/PROGRAMS/README_boot.md b/firmware/PROGRAMS/README_boot.md
+index 295b693..47a2fd1 100644
+--- a/firmware/PROGRAMS/README_boot.md
++++ b/firmware/PROGRAMS/README_boot.md
+@@ -19,6 +19,9 @@ del SoC. El CPU arranca leyendo desde la Flash en `0x00820000`.
+ - Es **baremetal**: no uses `printf`, `malloc`, ni librería estándar.
+ - Habla con los periféricos por sus direcciones (ver
+   `include/peripheral_registers.h`). Ejemplo completo: `uart_boot.c`.
++- `spiram_test.c` es otro ejemplo: prueba la SPI-RAM como RAM (SoC con
++  `-DSPIRAM`) y escribe `SPIRAM-RAM: PASS` por UART. Lo usa
++  `make sim_quark_flash_spiram` desde `rtl/`.
+ 
+ ## Comandos
+ 
+diff --git a/firmware/PROGRAMS/spiram_test.c b/firmware/PROGRAMS/spiram_test.c
+new file mode 100644
+index 0000000..f4b53c5
+--- /dev/null
++++ b/firmware/PROGRAMS/spiram_test.c
+@@ -0,0 +1,155 @@
++/* spiram_test.c: prueba de la SPI-RAM como RAM del procesador (KUBIX).
++ *
++ * Con el SoC sintetizado con SPIRAM (ver rtl/SOC.v), la RAM de la CPU es la
++ * SPI-RAM: la pila y las variables viven ahi. Este programa arranca desde la
++ * Flash (Makefile.boot, como uart_boot.c), pone la pila en la SPI-RAM
++ * (crt0_min.S: sp = 0x20000) y prueba:
++ *   1. palabras: escribe 256 palabras con un patron y las lee;
++ *   2. sb / sh / lb / lbu / lh / lhu en los cuatro carriles de una palabra;
++ *   3. la primera palabra (0x000000) y la ultima util (0x3FFFFC);
++ *   4. la pila: una funcion recursiva de 300 niveles.
++ * Informa por UART (57600 8N1) y termina con "SPIRAM-RAM: PASS" o
++ * "SPIRAM-RAM: FAIL"; despues repite esa linea cada ~2 s (100000 vueltas de
++ * ~550 ciclos: cada vuelta lee 5 instrucciones de la flash y usa la pila).
++ *
++ * Baremetal, sin .data ni .bss (boot_min.ld los descarta), sin mul/div
++ * (rv32i): solo variables locales y punteros a direcciones fijas.
++ *
++ *   make -f Makefile.boot PROG=spiram_test        # -> spiram_test.bin
++ *   make -f Makefile.boot PROG=spiram_test hex    # -> flash.hex (simulacion)
++ */
++#include <stdint.h>
++
++#define UART_BASE 0x00400000u
++#define UART_DATA (*(volatile uint32_t *)(UART_BASE + 0x08u))
++#define UART_CTRL (*(volatile uint32_t *)(UART_BASE + 0x10u))
++#define TX_WR   (1u << 0)
++#define TX_BUSY (1u << 9)
++
++#define BUF       ((volatile uint32_t *)0x00100000u)  /* 1 MB: lejos de la pila */
++#define N_WORDS   256u
++#define LANES     ((volatile uint32_t *)0x00100800u)
++#define LAST      ((volatile uint32_t *)0x003FFFFCu)  /* debajo de la UART */
++
++/* Puntero a una direccion fija que el compilador no puede ver. Hace falta
++ * para la direccion 0: con -O2, gcc toma *(T *)0 como comportamiento
++ * indefinido (puntero nulo) y en su lugar pone un trap (ebreak); el
++ * FemtoRV32 decodifica ese ebreak como MRET, salta a mepc = 0 y se cuelga.
++ * El asm vacio esconde el valor y el acceso se compila normal. */
++static volatile uint32_t *dir_fija(uint32_t a)
++{
++    __asm__ volatile ("" : "+r"(a));
++    return (volatile uint32_t *)a;
++}
++
++static void putc_uart(char c)
++{
++    while (UART_CTRL & TX_BUSY)
++        ;
++    UART_DATA = (uint32_t)(uint8_t)c;
++    UART_CTRL = TX_WR;
++    UART_CTRL = 0;
++    while (UART_CTRL & TX_BUSY)
++        ;
++}
++
++static void puts_uart(const char *s)
++{
++    while (*s)
++        putc_uart(*s++);
++}
++
++static void hex_uart(uint32_t v)
++{
++    for (int i = 28; i >= 0; i -= 4)
++        putc_uart("0123456789ABCDEF"[(v >> i) & 15u]);
++}
++
++static void line(const char *what, uint32_t errs)
++{
++    puts_uart(what);
++    puts_uart(errs ? ": MAL, errores 0x" : ": OK\r\n");
++    if (errs) {
++        hex_uart(errs);
++        puts_uart("\r\n");
++    }
++}
++
++/* Suma 1..n por recursion. El arreglo volatile obliga a cada nivel a tener
++ * su marco en la pila y a leerlo despues de la llamada (el compilador no
++ * puede convertir la recursion en un bucle). */
++static uint32_t __attribute__((noinline)) sum_rec(uint32_t n)
++{
++    volatile uint32_t marco[4];
++
++    if (n == 0u)
++        return 0u;
++    marco[0] = n;
++    marco[3] = ~n;
++    return marco[0] + sum_rec(n - 1u) + (marco[3] ^ ~n);
++}
++
++int main(void)
++{
++    uint32_t total = 0u, errs;
++
++    puts_uart("\r\nSPI-RAM como RAM de KUBIX\r\n");
++
++    /* 1. palabras */
++    errs = 0u;
++    for (uint32_t i = 0u; i < N_WORDS; i++)
++        BUF[i] = (0x00100000u + (i << 2)) ^ 0xA5A5A5A5u;
++    for (uint32_t i = 0u; i < N_WORDS; i++)
++        if (BUF[i] != ((0x00100000u + (i << 2)) ^ 0xA5A5A5A5u))
++            errs++;
++    line("palabras (256)", errs);
++    total += errs;
++
++    /* 2. bytes y medias palabras */
++    errs = 0u;
++    {
++        volatile uint8_t  *b = (volatile uint8_t *)LANES;
++        volatile uint16_t *h = (volatile uint16_t *)LANES;
++        volatile int8_t   *sb = (volatile int8_t *)LANES;
++        volatile int16_t  *sh = (volatile int16_t *)LANES;
++
++        LANES[0] = 0x44332211u;
++        b[0] = 0xA0u; b[1] = 0xA1u; b[2] = 0xA2u; b[3] = 0xA3u;   /* sb x4 */
++        if (LANES[0] != 0xA3A2A1A0u) errs++;
++        if (b[1] != 0xA1u || b[3] != 0xA3u) errs++;              /* lbu */
++        if (sb[2] != (int8_t)0xA2) errs++;                       /* lb  */
++        h[0] = 0xBEEFu; h[1] = 0x8001u;                           /* sh x2 */
++        if (LANES[0] != 0x8001BEEFu) errs++;
++        if (h[0] != 0xBEEFu) errs++;                              /* lhu */
++        if (sh[1] != (int16_t)0x8001) errs++;                     /* lh  */
++        LANES[1] = 0x00000000u;
++        b[5] = 0x5Au;                                             /* otra palabra */
++        if (LANES[1] != 0x00005A00u || LANES[0] != 0x8001BEEFu) errs++;
++    }
++    line("sb/sh/lb/lh", errs);
++    total += errs;
++
++    /* 3. extremos de la ventana de RAM */
++    errs = 0u;
++    {
++        volatile uint32_t *first = dir_fija(0x00000000u);   /* ver dir_fija */
++        *first = 0x12345678u;
++        *LAST  = 0x87654321u;
++        if (*first != 0x12345678u) errs++;
++    }
++    if (*LAST  != 0x87654321u) errs++;
++    line("0x000000 y 0x3FFFFC", errs);
++    total += errs;
++
++    /* 4. pila: 300 niveles de recursion */
++    errs = (sum_rec(300u) == 45150u) ? 0u : 1u;
++    line("pila (300 niveles)", errs);
++    total += errs;
++
++    for (;;) {
++        puts_uart(total ? "SPIRAM-RAM: FAIL\r\n" : "SPIRAM-RAM: PASS\r\n");
++        for (volatile uint32_t i = 0u; i < 100000u; i++)
++            ;
++    }
++    return 0;
++}
+diff --git a/rtl/Makefile b/rtl/Makefile
+index 1900250..bc9c23b 100644
+--- a/rtl/Makefile
++++ b/rtl/Makefile
+@@ -82,6 +82,16 @@ MAX7219_DIR = cores/max7219
+ MAX7219_OBJS = TX_SPI.v SECUENCIADOR.v BIT_TICK_GEN.v peripheral_max7219.v
+ COMM_OBJS += $(addprefix $(MAX7219_DIR)/,$(MAX7219_OBJS))
+ 
++# SPI-RAM (4 x APS6404L + SN74HCS138, núcleo de KUBIX2026/SPI_RAM sin cambios):
++# es la RAM del procesador cuando SOC.v se compila con -DSPIRAM (Tang Nano 9K,
++# ver boards/gowin/tang_nano_9k.mk). Sin -DSPIRAM estos módulos no se usan.
++SPIRAM_DIR  = cores/spiram
++SPIRAM_OBJS = acceso.v decodificacion.v direccionamiento.v escritura.v espera.v \
++              inicializacion.v lectura.v pausa_cem.v reloj.v serial.v \
++              spiram_ctrl.v vigilante_cem.v spiram_mem.v
++COMM_OBJS += $(addprefix $(SPIRAM_DIR)/,$(SPIRAM_OBJS))
++SPIRAM_SIM_MODELS = $(SPIRAM_DIR)/sim/aps6404l_modelo.v $(SPIRAM_DIR)/sim/sn74hcs138_modelo.v
++
+ OBJS += $(COMM_OBJS)
+ 
+ FLASH_OBJS  = $(COMM_OBJS)
+@@ -91,7 +101,7 @@ SIM_OBJS    =
+ # SPRAM wrapper (which needs the SB_SPRAM256KA primitive) is not needed.
+ SIM_DUT_OBJS = $(filter-out cores/spram/ice40up5k_spram.v,$(COMM_OBJS))
+ 
+-.PHONY: sim_quark sim_irq sim_quark_flash sim_verilator sim_post_syn_quark sim_post_syn_quark_efx svg svg_flash configure led_panel_assets clean
++.PHONY: sim_quark sim_irq sim_quark_flash sim_spiram_mem sim_quark_flash_spiram sim_verilator sim_post_syn_quark sim_post_syn_quark_efx svg svg_flash configure led_panel_assets clean
+ 
+ # ---- Simulación -------------------------------------------------------------
+ sim_quark:
+@@ -112,6 +122,22 @@ sim_quark_flash:
+ 	vvp bench_quark_flash.out
+ 	gtkwave bench.vcd
+ 
++# SPI-RAM: prueba del envoltorio spiram_mem con los modelos de las memorias.
++# Termina con "PASS: spiram_mem ...".
++sim_spiram_mem:
++	iverilog -g2012 -s spiram_mem_TB -o spiram_mem_TB.out $(SPIRAM_DIR)/spiram_mem_TB.v $(addprefix $(SPIRAM_DIR)/,$(SPIRAM_OBJS)) $(SPIRAM_SIM_MODELS)
++	vvp spiram_mem_TB.out
++
++# SPI-RAM: SOC con -DSPIRAM arrancando desde la flash con spiram_test.c (pila y
++# datos en la SPI-RAM). Termina con "PASS: SOC + flash de arranque + SPI-RAM".
++# Para los juegos: generar flash.hex de main.c y correr
++#   vvp bench_quark_flash_spiram.out +JUEGOS +CICLOS=16000000
++sim_quark_flash_spiram:
++	$(MAKE) -C ../firmware/PROGRAMS -f Makefile.boot PROG=spiram_test hex
++	cp ../firmware/PROGRAMS/flash.hex flash.hex
++	iverilog -g2012 -DBENCH -DSPIRAM -s bench_quark_flash_spiram -o bench_quark_flash_spiram.out bench_quark_flash_spiram.v $(SIM_DUT_OBJS) $(SPIRAM_SIM_MODELS)
++	vvp bench_quark_flash_spiram.out
++
+ sim_verilator:
+ 	verilator -CFLAGS '-I../libfemtorv32/ -DSTANDALONE_FEMTOELF' -DBENCH -DBOARD_FREQ=10 -DCPU_FREQ=10 -DPASSTHROUGH_PLL -Wno-fatal \
+ 	--top-module SOC -cc -exe sim_main.cpp libfemtorv32/femto_elf.c SOC.v
+diff --git a/rtl/SOC.v b/rtl/SOC.v
+index 642835b..9786529 100644
+--- a/rtl/SOC.v
++++ b/rtl/SOC.v
+@@ -49,6 +49,13 @@ module SOC #(
+     output       MAX7219_DIN,
+     output       MAX7219_CLK,
+     output       MAX7219_CS
++`ifdef SPIRAM
++    // SPI-RAM (4 x APS6404L + SN74HCS138): RAM del procesador
++   ,output       spiram_sclk,
++    inout  [3:0] spiram_sio,
++    output       spiram_ce_n,
++    output [1:0] spiram_sel
++`endif
+ );
+ 
+   wire [31:0] mem_addr;
+@@ -63,6 +70,7 @@ module SOC #(
+   wire nes_interrupt_request;
+   wire [31:0] ps2_dout;
+   wire ps2_interrupt_request;
++  wire ram_busy;                // la RAM pide espera (SPI-RAM); 0 con BRAM
+ 
+   // IRQ del CPU: OR de las fuentes de interrupción
+   wire cpu_interrupt_request = nes_interrupt_request | ps2_interrupt_request;
+@@ -121,8 +129,8 @@ module SOC #(
+       .mem_rstrb(mem_rstrb),
+       .mem_wdata(mem_wdata),
+       .mem_wmask(mem_wmask),
+-      .mem_rbusy(flash_rbusy),
+-      .mem_wbusy(1'b0),
++      .mem_rbusy(flash_rbusy | ram_busy),
++      .mem_wbusy(ram_busy),
+       .interrupt_request(cpu_interrupt_request)
+   );
+ 
+@@ -221,6 +229,31 @@ module SOC #(
+   wire [31:0] RAM_rdata;
+   wire [14:0] ram_word_address = mem_addr[16:2];
+ 
++`ifdef SPIRAM
++  // ============== SPI-RAM como RAM ==============
++  // Ocupa la ventana por defecto (cs[0]): todo lo que no es flash ni
++  // periférico. La CPU direcciona 24 bits y el bit 23 elige la flash, así que
++  // la RAM queda en la memoria 0 (8 MB); el código usa 0x000000-0x3FFFFF, por
++  // debajo de la UART. Cada acceso tarda una trama QPI (~2-3 us) y la CPU
++  // espera con ram_busy (mem_rbusy / mem_wbusy). Ver cores/spiram/spiram_mem.v.
++  spiram_mem RAM (
++      .clk   (clk),
++      .reset (!cpu_resetn),
++      .sel   (cs[0]),
++      .addr  (mem_addr[24:0]),
++      .rstrb (mem_rstrb),
++      .wmask (mem_wmask),
++      .wdata (mem_wdata),
++      .rdata (RAM_rdata),
++      .busy  (ram_busy),
++      .sclk_o(spiram_sclk),
++      .sio_io(spiram_sio),
++      .ce_n_o(spiram_ce_n),
++      .sel_o (spiram_sel)
++  );
++`else
++  assign ram_busy = 1'b0;       // la BRAM responde en un ciclo
++
+   bram #(
+       .ADDR_WIDTH(11),
+   ) RAM (
+@@ -230,6 +263,7 @@ module SOC #(
+       .wdata(mem_wdata),
+       .rdata(RAM_rdata)
+   );
++`endif
+ 
+   wire [31:0] uart_dout;
+ 
+diff --git a/rtl/bench_quark_flash_spiram.v b/rtl/bench_quark_flash_spiram.v
+new file mode 100644
+index 0000000..15d25d3
+--- /dev/null
++++ b/rtl/bench_quark_flash_spiram.v
+@@ -0,0 +1,266 @@
++`timescale 1ns / 100ps
++
++// =============================================================================
++// Bench: SOC con la SPI-RAM como RAM (-DSPIRAM) + modelo de la flash de
++// arranque (lee flash.hex) + modelos de las 4 APS6404L y del SN74HCS138.
++//
++// El firmware arranca desde la flash en 0x00820000 y usa la SPI-RAM para la
++// pila y los datos. El bench muestra lo que el firmware escribe en la UART
++// y termina:
++//  - con PASS si aparece "SPIRAM-RAM: PASS" (firmware/PROGRAMS/spiram_test.c)
++//    y los modelos de las memorias no vieron violaciones de protocolo;
++//  - con FAIL si aparece "SPIRAM-RAM: FAIL", hay violaciones o se agota el
++//    tiempo (NCYCLES).
++// Con +JUEGOS no espera ese texto: corre NCYCLES ciclos (o +CICLOS=n) e
++// informa la actividad del panel HUB75, para correr main.c (los juegos).
++// Sin -DSPIRAM el SOC usa la BRAM y el bench sirve de referencia.
++// =============================================================================
++module bench_quark_flash_spiram;
++
++  localparam NCYCLES = 4_000_000;   // ~148 ms a 27 MHz
++
++  reg clk = 1'b0;
++  reg resetn = 1'b0;
++  always #18.52 clk = ~clk;         // ~27 MHz
++
++  wire       LEDS, TXD, LP_CLK, LATCH, NOE;
++  wire [4:0] ROW;
++  wire [2:0] RGB0, RGB1;
++  wire       spi_clk, spi_mosi, spi_cs_n, spi_miso;
++  wire       nes_latch, nes_clock;
++  reg        RXD = 1'b1;            // UART en reposo
++  wire       i2c_scl, i2c_sda;          // I2C en reposo (drenador abierto)
++  pullup (i2c_scl);  pullup (i2c_sda);
++
++`ifdef SPIRAM
++  wire       spiram_sclk, spiram_ce_n;
++  wire [1:0] spiram_sel;
++  wire [3:0] spiram_sio;
++  wire [7:0] y_n;
++`endif
++
++  SOC #(.UART_CLK_FREQ(27000000)) dut (
++      .clk(clk),
++      .resetn(resetn),
++      .LEDS(LEDS),
++      .RXD(RXD),
++      .TXD(TXD),
++      .LP_CLK(LP_CLK),
++      .LATCH(LATCH),
++      .NOE(NOE),
++      .ROW(ROW),
++      .RGB0(RGB0),
++      .RGB1(RGB1),
++      .spi_clk(spi_clk),
++      .spi_mosi(spi_mosi),
++      .spi_miso(spi_miso),
++      .spi_cs_n(spi_cs_n),
++      .nes_latch(nes_latch),
++      .nes_clock(nes_clock),
++      .nes_data(1'b1),              // mando NES sin botones
++      .ps2_clk(1'b1),               // PS/2 en reposo
++      .ps2_dat(1'b1),
++      .i2c_scl(i2c_scl),
++      .i2c_sda(i2c_sda),
++      .i2s_bclk(),
++      .i2s_lrclk(),
++      .i2s_sd(),
++      .MAX7219_DIN(),
++      .MAX7219_CLK(),
++      .MAX7219_CS()
++`ifdef SPIRAM
++     ,.spiram_sclk(spiram_sclk),
++      .spiram_sio(spiram_sio),
++      .spiram_ce_n(spiram_ce_n),
++      .spiram_sel(spiram_sel)
++`endif
++  );
++
++  bench_boot_flash_model flash_model (
++      .CLK(spi_clk),
++      .CS_N(spi_cs_n),
++      .MOSI(spi_mosi),
++      .MISO(spi_miso)
++  );
++
++`ifdef SPIRAM
++  // Módulo de la SPI-RAM: 138 con A2 = 0, G1 = 1, G2B# = 0; Y0..Y3 -> CE#.
++  // MEM_BITS = 22 (4 MB) en la memoria 0: cubre toda la RAM que usa el código.
++  sn74hcs138_modelo dec (.a0(spiram_sel[0]), .a1(spiram_sel[1]), .a2(1'b0),
++                         .g1(1'b1), .g2a_n(spiram_ce_n), .g2b_n(1'b0), .y_n(y_n));
++  aps6404l_modelo #(.ID(0), .MEM_BITS(22)) m0 (.ce_n(y_n[0]), .sclk(spiram_sclk), .sio(spiram_sio));
++  aps6404l_modelo #(.ID(1)) m1 (.ce_n(y_n[1]), .sclk(spiram_sclk), .sio(spiram_sio));
++  aps6404l_modelo #(.ID(2)) m2 (.ce_n(y_n[2]), .sclk(spiram_sclk), .sio(spiram_sio));
++  aps6404l_modelo #(.ID(3)) m3 (.ce_n(y_n[3]), .sclk(spiram_sclk), .sio(spiram_sio));
++  pullup (spiram_sio[0]);  pullup (spiram_sio[1]);
++  pullup (spiram_sio[2]);  pullup (spiram_sio[3]);
++`endif
++
++  // ---------------- Texto de la UART ----------------
++  // Mismo criterio que la impresión de SOC.v, pero solo el registro de dato
++  // (offset 0x08): las escrituras del registro de control no son texto.
++  reg [8*16-1:0] ultimos = 0;
++  reg            fin = 1'b0, pasa = 1'b0;
++  always @(posedge clk) begin
++    if (dut.cs[5] && dut.wr && dut.mem_addr[4:0] == 5'h08) begin
++      ultimos = {ultimos[8*15-1:0], dut.mem_wdata[7:0]};
++      if (ultimos == "SPIRAM-RAM: PASS") begin fin = 1'b1; pasa = 1'b1; end
++      if (ultimos == "SPIRAM-RAM: FAIL") begin fin = 1'b1; pasa = 1'b0; end
++    end
++  end
++
++  // ---------------- Monitor del panel ----------------
++  integer latch_count = 0, rgb_hits = 0;
++  always @(posedge LATCH) latch_count = latch_count + 1;
++  always @(posedge LP_CLK) if (|RGB0 || |RGB1) rgb_hits = rgb_hits + 1;
++
++  // Escrituras del firmware al panel: cuántas y cuándo fue la última
++  // (con +TRAZA_PANEL, además, la lista de escrituras en panel_traza.txt).
++  integer panel_escrituras = 0, f_traza = 0;
++  real    t_ultimo_panel = 0.0;
++  initial if ($test$plusargs("TRAZA_PANEL")) f_traza = $fopen("panel_traza.txt");
++  always @(posedge clk)
++    if (dut.cs[8] && dut.wr) begin
++      panel_escrituras = panel_escrituras + 1;
++      t_ultimo_panel   = $realtime;
++      if (f_traza != 0) $fdisplay(f_traza, "%h %h", dut.mem_addr, dut.mem_wdata);
++    end
++
++  // Accesos a la RAM (para comparar con la BRAM)
++  integer ram_lecturas = 0, ram_escrituras = 0;
++  always @(posedge clk) begin
++    if (dut.cs[0] && dut.mem_rstrb) ram_lecturas = ram_lecturas + 1;
++    if (dut.cs[0] && (|dut.mem_wmask)) ram_escrituras = ram_escrituras + 1;
++  end
++
++  integer ciclos, n, errores_modelos;
++  reg     juegos;
++  initial begin
++    if (!$value$plusargs("CICLOS=%d", ciclos)) ciclos = NCYCLES;
++    juegos = $test$plusargs("JUEGOS");
++    repeat (100) @(posedge clk);
++    resetn = 1'b1;
++    n = 0;
++    while (n < ciclos && !(fin && !juegos)) begin
++      @(posedge clk);
++      n = n + 1;
++    end
++    repeat (20) @(posedge clk);
++`ifdef SPIRAM
++    errores_modelos = m0.errores + m1.errores + m2.errores + m3.errores + dec.errores;
++`else
++    errores_modelos = 0;
++`endif
++    $display("");
++    $display("INFO: %0.2f ms simulados; RAM: %0d lecturas, %0d escrituras; panel: %0d LATCH, %0d pixeles encendidos",
++             $realtime / 1.0e6, ram_lecturas, ram_escrituras, latch_count, rgb_hits);
++`ifdef SPIRAM
++    $display("INFO: bytes escritos en las memorias: %0d %0d %0d %0d",
++             m0.n_escritos, m1.n_escritos, m2.n_escritos, m3.n_escritos);
++`endif
++    if (juegos) begin
++      // Imagen del panel al final, para comparar dos corridas (BRAM y SPI-RAM)
++      $writememh("panel_fondo.hex", dut.hub75_display.MEM.BACKGROUND_MEM);
++      $writememh("panel_sprites.hex", dut.hub75_display.MEM.SPRITE_MEM);
++      $display("INFO: %0d escrituras al panel; la ultima a los %0.2f ms (panel_fondo.hex, panel_sprites.hex)",
++               panel_escrituras, t_ultimo_panel / 1.0e6);
++      $display("FIN: corrida de %0d ciclos (+JUEGOS)", n);
++    end
++    else if (!fin)
++      $display("FAIL: tiempo agotado sin \"SPIRAM-RAM: PASS/FAIL\"");
++    else if (!pasa)
++      $display("FAIL: el firmware informo SPIRAM-RAM: FAIL");
++    else if (errores_modelos != 0)
++      $display("FAIL: %0d violaciones de protocolo o de tiempos en los modelos", errores_modelos);
++    else
++      $display("PASS: SOC + flash de arranque + SPI-RAM como RAM (spiram_test.c)");
++    $finish;
++  end
++
++endmodule
++
++
++// ============================================================
++// Modelo de SPI flash, modo 0, comandos 0x03 y 0x0B (el mismo de
++// bench_quark_flash.v, con otro nombre para poder compilar ambos).
++// Carga flash.hex: un byte hexadecimal por línea, con "@20000"
++// como primera línea para colocar el firmware en el offset 0x20000.
++// ============================================================
++module bench_boot_flash_model (
++    input  wire CLK,
++    input  wire CS_N,
++    input  wire MOSI,
++    output reg  MISO
++);
++  localparam SIZE = 1 << 22;       // 4 MB
++  localparam PH_CMD = 2'd0, PH_ADDR = 2'd1, PH_DUMMY = 2'd2, PH_DATA = 2'd3;
++
++  reg [7:0] mem [0:SIZE-1];
++  integer   i;
++  initial begin
++    for (i = 0; i < SIZE; i = i + 1) mem[i] = 8'hFF;
++    $readmemh("flash.hex", mem);
++  end
++
++  reg [1:0]  ph = PH_CMD;
++  reg [4:0]  nb = 0;
++  reg [7:0]  sh = 0;
++  reg [7:0]  cmd = 0;
++  reg [21:0] a = 0;
++  reg [7:0]  dout = 0;
++  reg [2:0]  ob = 7;
++
++  always @(negedge CS_N) begin
++    ph = PH_CMD; nb = 0; sh = 0;
++  end
++
++  always @(posedge CLK) begin
++    if (!CS_N) begin
++      case (ph)
++        PH_CMD: begin
++          sh = {sh[6:0], MOSI};
++          nb = nb + 1;
++          if (nb == 8) begin
++            cmd = sh; nb = 0; ph = PH_ADDR;
++          end
++        end
++        PH_ADDR: begin
++          a  = {a[20:0], MOSI};
++          nb = nb + 1;
++          if (nb == 24) begin
++            nb = 0;
++            if (cmd == 8'h0B) begin
++              ph = PH_DUMMY;
++            end else if (cmd == 8'h03) begin
++              ph = PH_DATA; dout = mem[a]; ob = 7;
++            end else begin
++              $display("[flash] AVISO: comando no soportado %h", cmd);
++              ph = PH_DUMMY;
++            end
++          end
++        end
++        PH_DUMMY: begin
++          nb = nb + 1;
++          if (nb == 8) begin
++            nb = 0; ph = PH_DATA; dout = mem[a]; ob = 7;
++          end
++        end
++        default: ;
++      endcase
++    end
++  end
++
++  always @(negedge CLK) begin
++    if (!CS_N && ph == PH_DATA) begin
++      MISO = dout[ob];
++      if (ob == 0) begin
++        a = a + 1;
++        dout = mem[a];
++        ob = 7;
++      end else begin
++        ob = ob - 1;
++      end
++    end
++  end
++
++endmodule
+diff --git a/rtl/boards/gowin/kubix_tang_nano_9k.cst b/rtl/boards/gowin/kubix_tang_nano_9k.cst
+index c795b51..2438541 100644
+--- a/rtl/boards/gowin/kubix_tang_nano_9k.cst
++++ b/rtl/boards/gowin/kubix_tang_nano_9k.cst
+@@ -91,3 +91,44 @@ IO_LOC "MAX7219_CLK" 81;
+ IO_PORT "MAX7219_CLK" IO_TYPE=LVCMOS33;
+ IO_LOC "MAX7219_CS" 82;
+ IO_PORT "MAX7219_CS" IO_TYPE=LVCMOS33;
++
++// ---- SPI-RAM (4 x APS6404L + SN74HCS138): RAM del procesador (-DSPIRAM) ----
++// PINES PROVISIONALES: la asignación final la define el equipo al cerrar el
++// cableado de la consola. Aquí van solo las 8 señales; la alimentación del
++// módulo (3,3 V) y sus tierras se definen aparte, siempre con GND común con
++// la placa. Guía completa: KUBIX2026/SPI_RAM, carpeta integracion/.
++//
++// Reglas para elegir pines:
++//   - solo pines de 3,3 V: 79-86 son del banco de 1,8 V;
++//   - mejor fuera del HDMI: 70-75 tienen pull-up en la placa;
++//   - las 4 SIO juntas y cerca de un GND (J6-23); SCLK lejos de las SIO;
++//   - 48, 49, 76 y 77 también van al conector de la pantalla SPI de 1,14":
++//     debe quedar vacío.
++//
++// Recomendado (sin pines del HDMI; SIO como en la prueba en placa del
++// 2026-12-12, spiram_test: PASS): SIO0..SIO3 = 48, 49, 31, 32 (J6-19..22,
++// junto a GND J6-23); SCLK = 55; /SS, CS0, CS1 = 38, 37, 39. Requiere mover
++// el I2C, hoy en 48/49: 71/72 le sirven (tienen el pull-up que el I2C
++// necesita).
++//
++// Provisional (mientras el I2C siga en 48/49): SIO0..SIO3 = 74, 73, 31, 32;
++// SCLK = 55; /SS, CS0, CS1 = 38, 37, 39. 55 queda entre 54 y 56 (RGB1 del
++// panel): llevar el cable de SCLK aparte.
++// Cableado: jumpers cortos; datos, control y SCLK por separado (sin cinta
++// común); un retorno de tierra junto a las SIO; DRIVE=4 para flancos suaves.
++IO_LOC "spiram_sio[0]" 74;
++IO_PORT "spiram_sio[0]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4;
++IO_LOC "spiram_sio[1]" 73;
++IO_PORT "spiram_sio[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4;
++IO_LOC "spiram_sio[2]" 31;
++IO_PORT "spiram_sio[2]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4;
++IO_LOC "spiram_sio[3]" 32;
++IO_PORT "spiram_sio[3]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4;
++IO_LOC "spiram_sclk" 55;
++IO_PORT "spiram_sclk" IO_TYPE=LVCMOS33 DRIVE=4;
++IO_LOC "spiram_ce_n" 38;
++IO_PORT "spiram_ce_n" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4;
++IO_LOC "spiram_sel[0]" 37;
++IO_PORT "spiram_sel[0]" IO_TYPE=LVCMOS33 DRIVE=4;
++IO_LOC "spiram_sel[1]" 39;
++IO_PORT "spiram_sel[1]" IO_TYPE=LVCMOS33 DRIVE=4;
+diff --git a/rtl/boards/gowin/tang_nano_9k.mk b/rtl/boards/gowin/tang_nano_9k.mk
+index 881e6d4..755a44e 100644
+--- a/rtl/boards/gowin/tang_nano_9k.mk
++++ b/rtl/boards/gowin/tang_nano_9k.mk
+@@ -29,6 +29,10 @@ NANO9K_FAMILY   = GW1N-9C
+ NANO9K_CST      = $(abspath boards/gowin/kubix_tang_nano_9k.cst)
+ NANO9K_BUILD    ?= $(BUILD_DIR)/nano9k
+ NANO9K_SOURCES  = $(abspath $(COMM_OBJS))
++# -DSPIRAM: la RAM del procesador es la SPI-RAM (cores/spiram, pines en
++# kubix_tang_nano_9k.cst). Con NANO9K_DEFINES= se vuelve a la BRAM de 8 KB
++# (y hay que quitar los pines spiram_* del .cst).
++NANO9K_DEFINES  ?= -DSPIRAM
+ 
+ # ---- Firmware RISC-V (va en la SPI flash, offset 0x20000) -------------------
+ # SOC.v arranca desde SPI_FLASH_BASE + FLASH_CODE_OFFSET = 0x00800000 + 0x20000.
+@@ -43,7 +47,7 @@ NANO9K_FW_PROG  ?= main
+ NANO9K: NANO9K.synth NANO9K.prog
+ 
+ NANO9K.synth:
+-	"$(NANO9K_YOSYS)" -l SOC_synth.log -p 'read_verilog $(OBJS); synth_gowin -noabc9 -top $(NANO9K_TOP) -json SOC.json'
++	"$(NANO9K_YOSYS)" -l SOC_synth.log -p 'read_verilog $(NANO9K_DEFINES) $(OBJS); synth_gowin -noabc9 -top $(NANO9K_TOP) -json SOC.json'
+ 	"$(NANO9K_NEXTPNR)" --device $(NANO9K_DEVICE) --json SOC.json --write SOC_pnr.json --freq 27 --vopt family=$(NANO9K_FAMILY) --vopt cst=$(NANO9K_CST) --seed 1
+ 	"$(NANO9K_PACK)" -d $(NANO9K_FAMILY) -o SOC.fs SOC_pnr.json
+ 
+diff --git a/rtl/cores/spiram/README.md b/rtl/cores/spiram/README.md
+new file mode 100644
+index 0000000..6cd9c9d
+--- /dev/null
++++ b/rtl/cores/spiram/README.md
+@@ -0,0 +1,63 @@
++# `cores/spiram/` — SPI-RAM como RAM del procesador
++
++Controlador Quad-SPI para 4 memorias APS6404L-3SQR de 8 MB con selección por
++SN74HCS138, del grupo SPI_RAM ([KUBIX2026/SPI_RAM](https://github.com/KUBIX2026/SPI_RAM)),
++y el envoltorio que lo conecta al bus de memoria de la FemtoRV32. Se usa cuando
++`SOC.v` se compila con `-DSPIRAM` (ver la sección 1.2 del README principal).
++
++| Archivo | Origen | Qué es |
++|---|---|---|
++| `spiram_ctrl.v`, `acceso.v`, `decodificacion.v`, `direccionamiento.v`, `escritura.v`, `espera.v`, `inicializacion.v`, `lectura.v`, `pausa_cem.v`, `reloj.v`, `serial.v`, `vigilante_cem.v` | KUBIX2026/SPI_RAM, `rtl/`, commit 4311d36, **sin cambios** | El controlador, tal como salió de los diagramas de diseño y se probó en la Tang Nano 9K (47 rondas sin errores). |
++| `sim/aps6404l_modelo.v`, `sim/sn74hcs138_modelo.v` | Igual, sin cambios | Modelos de simulación de las memorias y del decodificador; comprueban protocolo y tiempos. |
++| `spiram_mem.v` | Nuevo | Envoltorio de bus: hace de la SPI-RAM la RAM del procesador. |
++| `spiram_mem_TB.v` | Nuevo | Prueba de `spiram_mem` con los modelos. |
++
++## `spiram_mem`
++
++`spiram_ctrl` atiende una petición de una palabra (`cs`, `rd`, `wr`, `addr`,
++`wdata`) y da `rbusy` / `wbusy`. El envoltorio la adapta a la CPU:
++
++1. **Retiene la petición.** La CPU da `mem_rstrb` o `mem_wmask` un solo ciclo,
++   y `spiram_ctrl` solo captura peticiones en su estado de reposo; durante la
++   inicialización (unos 165 µs tras el reset) no las acepta. `spiram_mem`
++   guarda la petición y la entrega un ciclo cuando `spiram_ctrl` está libre.
++2. **Escrituras parciales.** `spiram_ctrl` escribe palabras de 32 bits. Un `sb`
++   o `sh` se hace como lectura de la palabra, mezcla de los bytes de
++   `mem_wmask` y escritura.
++3. **Alinea la dirección a palabra.** La CPU recibe la palabra completa y toma
++   el byte o la media palabra con `addr[1:0]`.
++
++`busy` vale 1 desde el ciclo de la petición hasta que el dato está listo o la
++escritura terminó, y va a `mem_rbusy` y a `mem_wbusy`. La CPU revisa
++`mem_wbusy` en el mismo ciclo en que da `mem_wmask`, por eso `busy` incluye el
++término combinacional `sel & |wmask`.
++
++| Estado | Hace |
++|---|---|
++| `M_IDLE` | Espera una petición (`sel & (rstrb \| wmask)`); la guarda. |
++| `M_RDY` | Espera a que `spiram_ctrl` esté libre (`rbusy = wbusy = 0`). |
++| `M_GO` | Entrega la petición un ciclo (`cs = 1` y `rd` o `wr`). |
++| `M_FIN` | Espera el fin de la trama. Si era la lectura de un `sb`/`sh`, mezcla y vuelve a `M_GO` para escribir; si no, vuelve a `M_IDLE`. |
++
++## Pruebas (desde `rtl/`)
++
++```bash
++make sim_spiram_mem          # spiram_mem_TB: PASS: spiram_mem (...)
++make sim_quark_flash_spiram  # SOC + flash + SPI-RAM con spiram_test.c: PASS: SOC + ...
++```
++
++`spiram_mem_TB` maneja el bus como la CPU (un ciclo de `rstrb` o `wmask` y
++espera con `busy`) y compara con una memoria de referencia: peticiones durante
++la inicialización, palabras en las 4 memorias, `sb` y `sh` en cada carril y
++400 operaciones al azar. Una versión del envoltorio sin lectura-mezcla o sin la
++espera de `M_RDY` hace fallar la prueba.
++
++`sim_quark_flash_spiram` arranca el SOC desde el modelo de flash con
++`firmware/PROGRAMS/spiram_test.c` (palabras, `sb`/`sh`/`lb`/`lh`, los extremos
++`0x000000` y `0x3FFFFC`, y 300 niveles de recursión en la pila) y termina con
++`PASS` si el programa informa `SPIRAM-RAM: PASS` y los modelos no vieron
++violaciones. Con `+JUEGOS` corre `main.c` y deja la imagen del panel en
++`panel_fondo.hex` y `panel_sprites.hex`.
++
++Esperas medidas en simulación, en ciclos de 27 MHz: hasta 80 un `lw`, 63 un
++`sw` y 141 un `sb` (lectura más escritura).
+diff --git a/rtl/cores/spiram/acceso.v b/rtl/cores/spiram/acceso.v
+new file mode 100644
+index 0000000..4894970
+--- /dev/null
++++ b/rtl/cores/spiram/acceso.v
+@@ -0,0 +1,154 @@
++`timescale 1ns/1ps
++`default_nettype none
++// =============================================================================
++// acceso.v
++// Bloque B7 (ACCESO) · Diagrama de estados E7_ACCESO
++// Funcional 6_ACCESO (con 12_ACTIVAR_CHIP y 13_LIBERAR_CHIP en línea)
++// Etapa 2 de P1 (bucle permanente): atiende cada petición de lectura o
++// escritura de una palabra de 32 bits. Incluye la captura de la petición,
++// el registro OP, el registro rdata y la lógica wbusy / rbusy.
++// =============================================================================
++module acceso (
++    input  wire        clk,
++    input  wire        reset,
++    // caja negra (interfaz de petición)
++    input  wire        cs,
++    input  wire        rd,
++    input  wire        wr,
++    input  wire [24:0] addr,
++    input  wire [31:0] wdata,
++    output reg  [31:0] rdata,
++    output wire        wbusy,
++    output wire        rbusy,
++    // INICIALIZACIÓN
++    input  wire        init_done,
++    input  wire        busy_i,
++    // registros de la petición (hacia las otras funciones)
++    output reg  [24:0] addr_r,
++    output reg  [31:0] wdata_r,
++    output reg         we_r,
++    output wire [31:0] dato_op,         // {OP, 24'b0}
++    // registros compartidos
++    output wire        sel_ld_dec,
++    output wire        ce_on,
++    output wire        ce_off,
++    // ESPERA
++    output wire        t_go,
++    output reg  [1:0]  t_sel,
++    input  wire        T_DONE,
++    // SERIAL
++    output wire        start,
++    output reg  [1:0]  dir,
++    output reg  [2:0]  d_sel,
++    output reg  [3:0]  ciclos,
++    input  wire        DONE,
++    // DIRECCIONAMIENTO, ESCRITURA y LECTURA
++    output wire        go_dir,
++    input  wire        done_dir,
++    output wire        go_esc,
++    input  wire        done_esc,
++    output wire        go_lec,
++    input  wire        done_lec,
++    input  wire [31:0] palabra          // <- LECTURA
++);
++    localparam SEL_DEC = 2'b01, SEL_CPH = 2'b11;
++    localparam TX = 2'b00;
++    localparam D_CERO = 3'b000, D_OP = 3'b010;
++    localparam [7:0] OP_RD = 8'hEB,     // lectura rápida QPI
++                     OP_WR = 8'h38;     // escritura QPI
++
++    // ------------------------------------------------------------------ datapath
++    wire       req;                     // cs AND (rd OR wr)
++    reg  [7:0] OP;                      // registro OP
++    wire       cap_ld, busy_a, a_idle, a_init, op_ld, rdata_ld;
++
++    assign req     = cs & (rd | wr);
++    assign dato_op = {OP, 24'd0};       // cables {OP, 24'b0}
++
++    always @(posedge clk) begin         // addr_r = addr ; wdata_r = wdata ; we_r = wr
++        if (reset) begin
++            addr_r  <= 25'd0;
++            wdata_r <= 32'd0;
++            we_r    <= 1'b0;
++        end else if (cap_ld) begin
++            addr_r  <= addr;
++            wdata_r <= wdata;
++            we_r    <= wr;
++        end
++    end
++
++    always @(posedge clk) begin         // OP = we_r ? OP_WR : OP_RD  (MUX OP)
++        if (reset)      OP <= 8'h00;
++        else if (op_ld) OP <= we_r ? OP_WR : OP_RD;
++    end
++
++    always @(posedge clk) begin         // rdata = palabra
++        if (reset)         rdata <= 32'd0;
++        else if (rdata_ld) rdata <= palabra;
++    end
++
++    // wbusy / rbusy (asignaciones de INICIALIZACIÓN y ACCESO). El término
++    // a_init mantiene ocupado mientras ACCESO todavía no puede capturar
++    // (INICIALIZACIÓN ya bajó busy_i en I_END, pero ACCESO sigue en A_INIT).
++    assign wbusy = busy_i | a_init | (busy_a &  we_r) | (a_idle & req & wr);
++    assign rbusy = busy_i | a_init | (busy_a & ~we_r) | (a_idle & req & rd);
++
++    // -------------------------------------------------------- CTRL_ACCESO (E7)
++    localparam A_INIT  = 4'd0,  A_IDLE  = 4'd1,  A_SEL   = 4'd2,  A_CE    = 4'd3,
++               A_CE_W  = 4'd4,  A_OP    = 4'd5,  A_OP_W  = 4'd6,  A_DIR   = 4'd7,
++               A_DIR_W = 4'd8,  A_ESC   = 4'd9,  A_ESC_W = 4'd10, A_LEC   = 4'd11,
++               A_LEC_W = 4'd12, A_RD    = 4'd13, A_CLOSE = 4'd14, A_CPH_W = 4'd15;
++    reg [3:0] estado;
++
++    always @(posedge clk) begin
++        if (reset)
++            estado <= A_INIT;
++        else case (estado)
++            A_INIT : if (init_done) estado <= A_IDLE;    // FIN -> ACCESO
++            A_IDLE : if (req)       estado <= A_SEL;     // rombo cs AND (rd OR wr) ?
++            A_SEL  :                estado <= A_CE;      // sel = DECODIFICACIÓN(addr_r)
++            A_CE   :                estado <= A_CE_W;    // ACTIVAR_CHIP()
++            A_CE_W : if (T_DONE)    estado <= A_OP;
++            A_OP   :                estado <= A_OP_W;    // SERIAL(TX, {OP, 24'b0}, 2)
++            A_OP_W : if (DONE)      estado <= A_DIR;
++            A_DIR  :                estado <= A_DIR_W;   // DIRECCIONAMIENTO(addr_r)
++            A_DIR_W: if (done_dir)  estado <= we_r ? A_ESC : A_LEC;   // rombo we_r == 1 ?
++            A_ESC  :                estado <= A_ESC_W;   // ESCRITURA(...)
++            A_ESC_W: if (done_esc)  estado <= A_CLOSE;
++            A_LEC  :                estado <= A_LEC_W;   // palabra = LECTURA(...)
++            A_LEC_W: if (done_lec)  estado <= A_RD;
++            A_RD   :                estado <= A_CLOSE;   // rdata = palabra
++            A_CLOSE:                estado <= A_CPH_W;   // LIBERAR_CHIP(T_CPH)
++            A_CPH_W: if (T_DONE)    estado <= A_IDLE;
++            default:                estado <= A_INIT;
++        endcase
++    end
++
++    // Salidas de Moore
++    assign a_idle     = (estado == A_IDLE);
++    assign a_init     = (estado == A_INIT);
++    assign cap_ld     = (estado == A_IDLE);
++    assign busy_a     = (estado != A_INIT) && (estado != A_IDLE);
++    assign sel_ld_dec = (estado == A_SEL);
++    assign op_ld      = (estado == A_SEL);
++    assign ce_on      = (estado == A_CE);
++    assign ce_off     = (estado == A_CLOSE);
++    assign t_go       = (estado == A_CE) | (estado == A_CLOSE);
++    assign start      = (estado == A_OP);
++    assign go_dir     = (estado == A_DIR);
++    assign go_esc     = (estado == A_ESC);
++    assign go_lec     = (estado == A_LEC);
++    assign rdata_ld   = (estado == A_RD);
++
++    always @(*) begin
++        t_sel = 2'b00;  dir = TX;  d_sel = D_CERO;  ciclos = 4'd0;
++        case (estado)
++            A_CE   : t_sel = SEL_DEC;
++            A_CLOSE: t_sel = SEL_CPH;
++            A_OP   : begin dir = TX; d_sel = D_OP; ciclos = 4'd2; end
++            default: ;
++        endcase
++    end
++
++endmodule
++`default_nettype wire
+diff --git a/rtl/cores/spiram/decodificacion.v b/rtl/cores/spiram/decodificacion.v
+new file mode 100644
+index 0000000..9a2ea34
+--- /dev/null
++++ b/rtl/cores/spiram/decodificacion.v
+@@ -0,0 +1,14 @@
++`timescale 1ns/1ps
++`default_nettype none
++// =============================================================================
++// decodificacion.v
++// Bloque B8 (DECODIFICACIÓN) · sin diagrama de estados (combinacional)
++// Funcional 7_DECODIFICACION: sel = addr_r[24:23] (cada memoria tiene 8 MB).
++// =============================================================================
++module decodificacion (
++    input  wire [24:0] addr_r,
++    output wire [1:0]  sel              // -> registro sel_o (entrada D_SEL)
++);
++    assign sel = addr_r[24:23];         // cables addr_r[24] -> sel[1], addr_r[23] -> sel[0]
++endmodule
++`default_nettype wire
+diff --git a/rtl/cores/spiram/direccionamiento.v b/rtl/cores/spiram/direccionamiento.v
+new file mode 100644
+index 0000000..ab1a208
+--- /dev/null
++++ b/rtl/cores/spiram/direccionamiento.v
+@@ -0,0 +1,59 @@
++`timescale 1ns/1ps
++`default_nettype none
++// =============================================================================
++// direccionamiento.v
++// Bloque B9 (DIRECCIONAMIENTO) · Diagrama de estados E8_DIRECCIONAMIENTO
++// Funcional 8_DIRECCIONAMIENTO: envía en QPI la dirección de 24 bits dentro de
++// la memoria, alineada a palabra: SERIAL(TX, {A, 8'b0}, 6).
++// =============================================================================
++module direccionamiento (
++    input  wire        clk,
++    input  wire        reset,
++    input  wire        go_dir,          // <- ACCESO, PAUSA_CEM
++    output wire        done_dir,
++    input  wire [24:0] addr_r,          // <- ACCESO
++    output wire [31:0] dato_a,          // {A, 8'b0} -> MUX dato de SERIAL
++    // SERIAL
++    output wire        start,
++    output reg  [1:0]  dir,
++    output reg  [2:0]  d_sel,
++    output reg  [3:0]  ciclos,
++    input  wire        DONE
++);
++    localparam TX = 2'b00;
++    localparam D_CERO = 3'b000, D_A = 3'b011;
++
++    // ------------------------------------------------------------------ datapath
++    wire [23:0] A;
++    assign A      = {1'b0, addr_r[22:2], 2'b00};   // caja A = {1'b0, addr_r[22:2], 2'b00}
++    assign dato_a = {A, 8'd0};
++
++    // ----------------------------------------------------------- CTRL_DIR (E8)
++    localparam D_IDLE = 2'd0, D_TX = 2'd1, D_TX_W = 2'd2, D_FIN = 2'd3;
++    reg [1:0] estado;
++
++    always @(posedge clk) begin
++        if (reset)
++            estado <= D_IDLE;
++        else case (estado)
++            D_IDLE: if (go_dir) estado <= D_TX;     // inicio DIRECCIONAMIENTO(addr_r)
++            D_TX  :             estado <= D_TX_W;   // SERIAL(TX, {A, 8'b0}, 6)
++            D_TX_W: if (DONE)   estado <= D_FIN;
++            D_FIN :             estado <= D_IDLE;   // FIN: retorna
++            default:            estado <= D_IDLE;
++        endcase
++    end
++
++    // Salidas de Moore
++    assign start    = (estado == D_TX);
++    assign done_dir = (estado == D_FIN);
++
++    always @(*) begin
++        dir = TX;  d_sel = D_CERO;  ciclos = 4'd0;
++        if (estado == D_TX) begin
++            dir = TX;  d_sel = D_A;  ciclos = 4'd6;
++        end
++    end
++
++endmodule
++`default_nettype wire
+diff --git a/rtl/cores/spiram/escritura.v b/rtl/cores/spiram/escritura.v
+new file mode 100644
+index 0000000..fc0cc34
+--- /dev/null
++++ b/rtl/cores/spiram/escritura.v
+@@ -0,0 +1,66 @@
++`timescale 1ns/1ps
++`default_nettype none
++// =============================================================================
++// escritura.v
++// Bloque B10 (ESCRITURA) · Diagrama de estados E9_ESCRITURA
++// Funcional 9_ESCRITURA: llama a PAUSA_CEM y envía la palabra en QPI con los
++// bytes reordenados (la CPU es little-endian y la memoria guarda primero el
++// byte de la dirección más baja): SERIAL(TX, palabra_tx, 8).
++// =============================================================================
++module escritura (
++    input  wire        clk,
++    input  wire        reset,
++    input  wire        go_esc,          // <- ACCESO
++    output wire        done_esc,
++    input  wire [31:0] wdata_r,         // <- ACCESO
++    output wire [31:0] dato_ptx,        // palabra_tx -> MUX dato de SERIAL
++    // PAUSA_CEM
++    output wire        go_pau,
++    input  wire        done_pau,
++    // SERIAL
++    output wire        start,
++    output reg  [1:0]  dir,
++    output reg  [2:0]  d_sel,
++    output reg  [3:0]  ciclos,
++    input  wire        DONE
++);
++    localparam TX = 2'b00;
++    localparam D_CERO = 3'b000, D_PTX = 3'b100;
++
++    // ------------------------------------------------------------------ datapath
++    // caja palabra_tx = {wdata_r[7:0], wdata_r[15:8], wdata_r[23:16], wdata_r[31:24]}
++    assign dato_ptx = {wdata_r[7:0], wdata_r[15:8], wdata_r[23:16], wdata_r[31:24]};
++
++    // ----------------------------------------------------------- CTRL_ESC (E9)
++    localparam W_IDLE = 3'd0, W_PAU = 3'd1, W_PAU_W = 3'd2,
++               W_TX   = 3'd3, W_TX_W = 3'd4, W_FIN = 3'd5;
++    reg [2:0] estado;
++
++    always @(posedge clk) begin
++        if (reset)
++            estado <= W_IDLE;
++        else case (estado)
++            W_IDLE : if (go_esc)   estado <= W_PAU;    // inicio ESCRITURA(...)
++            W_PAU  :               estado <= W_PAU_W;  // PAUSA_CEM(...)
++            W_PAU_W: if (done_pau) estado <= W_TX;
++            W_TX   :               estado <= W_TX_W;   // SERIAL(TX, palabra_tx, 8)
++            W_TX_W : if (DONE)     estado <= W_FIN;
++            W_FIN  :               estado <= W_IDLE;   // FIN: retorna
++            default:               estado <= W_IDLE;
++        endcase
++    end
++
++    // Salidas de Moore
++    assign go_pau   = (estado == W_PAU);
++    assign start    = (estado == W_TX);
++    assign done_esc = (estado == W_FIN);
++
++    always @(*) begin
++        dir = TX;  d_sel = D_CERO;  ciclos = 4'd0;
++        if (estado == W_TX) begin
++            dir = TX;  d_sel = D_PTX;  ciclos = 4'd8;
++        end
++    end
++
++endmodule
++`default_nettype wire
+diff --git a/rtl/cores/spiram/espera.v b/rtl/cores/spiram/espera.v
+new file mode 100644
+index 0000000..a0b8176
+--- /dev/null
++++ b/rtl/cores/spiram/espera.v
+@@ -0,0 +1,82 @@
++`timescale 1ns/1ps
++`default_nettype none
++// =============================================================================
++// espera.v
++// Bloque B2 (ESPERA) · Diagrama de estados E2_ESPERA · Funcional 2_ESPERA
++// Subrutina ESPERA(T) de P1 con handshake: t_go (llamada) / T_DONE (retorno).
++// T_DONE llega T + 1 ciclos después de t_go (T ciclos de cuenta + el estado
++// final); como todas las T son tiempos mínimos del datasheet, el ciclo extra
++// no afecta.
++// =============================================================================
++module espera #(
++    parameter T_PWR = 4050,             // 150 us a 27 MHz (encendido)
++    parameter T_DEC = 2,                // propagación del SN74HCS138
++    parameter T_GAP = 2,                // CE# en alto entre comandos (tRST)
++    parameter T_CPH = 2                 // CE# en alto entre transacciones
++) (
++    input  wire       clk,
++    input  wire       reset,
++    input  wire       t_go,             // pulso de llamada
++    input  wire [1:0] t_sel,            // 00 PWR · 01 DEC · 10 GAP · 11 CPH
++    output wire       T_DONE            // pulso de retorno
++);
++    // Constantes guardadas ya restadas (T - 1)
++    localparam [11:0] TM1_PWR = T_PWR - 1,
++                      TM1_DEC = T_DEC - 1,
++                      TM1_GAP = T_GAP - 1,
++                      TM1_CPH = T_CPH - 1;
++
++    // ------------------------------------------------------------------ datapath
++    reg  [11:0] mux_T;                  // MUX T (argumento T de ESPERA(T))
++    reg  [11:0] T;                      // registro T
++    reg  [11:0] cnt_t;                  // contador cnt_t
++    wire        z_t;                    // comparador cnt_t == T - 1 ?
++    wire        tlim_ld, t_clr, t_inc;
++
++    always @(*) begin
++        case (t_sel)
++            2'b00:   mux_T = TM1_PWR;
++            2'b01:   mux_T = TM1_DEC;
++            2'b10:   mux_T = TM1_GAP;
++            default: mux_T = TM1_CPH;
++        endcase
++    end
++
++    assign z_t = (cnt_t == T);
++
++    always @(posedge clk) begin
++        if (reset)        T <= 12'd0;
++        else if (tlim_ld) T <= mux_T;   // recepción del parámetro T
++    end
++
++    always @(posedge clk) begin
++        if (reset)        cnt_t <= 12'd0;
++        else if (t_clr)   cnt_t <= 12'd0;            // cnt_t = 0
++        else if (t_inc)   cnt_t <= cnt_t + 12'd1;    // caja cnt_t ++
++    end
++
++    // ------------------------------------------------------- CTRL_ESPERA (E2)
++    localparam E_IDLE = 2'd0,
++               E_CNT  = 2'd1,
++               E_FIN  = 2'd2;
++    reg [1:0] estado;
++
++    always @(posedge clk) begin
++        if (reset)
++            estado <= E_IDLE;
++        else case (estado)
++            E_IDLE: if (t_go) estado <= E_CNT;   // inicio ESPERA(T)
++            E_CNT : if (z_t)  estado <= E_FIN;   // rombo cnt_t == T - 1 ?
++            E_FIN :           estado <= E_IDLE;  // FIN: retorna
++            default:          estado <= E_IDLE;
++        endcase
++    end
++
++    // Salidas de Moore
++    assign tlim_ld = (estado == E_IDLE);
++    assign t_clr   = (estado == E_IDLE);
++    assign t_inc   = (estado == E_CNT);
++    assign T_DONE  = (estado == E_FIN);
++
++endmodule
++`default_nettype wire
+diff --git a/rtl/cores/spiram/inicializacion.v b/rtl/cores/spiram/inicializacion.v
+new file mode 100644
+index 0000000..f2487dc
+--- /dev/null
++++ b/rtl/cores/spiram/inicializacion.v
+@@ -0,0 +1,133 @@
++`timescale 1ns/1ps
++`default_nettype none
++// =============================================================================
++// inicializacion.v
++// Bloque B6 (INICIALIZACIÓN) · Diagrama de estados E6_INICIALIZACION
++// Funcional 5_INICIALIZACION (con 12_ACTIVAR_CHIP y 13_LIBERAR_CHIP en línea)
++// Etapa 1 de P1: tras el reset espera T_PWR y envía en SPI, a cada una de las
++// cuatro memorias, los comandos 0x66 (reset enable), 0x99 (reset) y 0x35
++// (entrar a QPI). Al terminar deja qpi = 1 y mantiene init_done = 1.
++// Los registros compartidos sel_o, ce_n_o y qpi están en spiram_ctrl.
++// =============================================================================
++module inicializacion (
++    input  wire        clk,
++    input  wire        reset,
++    output wire        busy_i,          // -> lógica wbusy / rbusy
++    output wire        init_done,       // -> ACCESO
++    // registros compartidos
++    output wire        ce_on,
++    output wire        ce_off,
++    output wire        sel_ld_chip,
++    output wire        sel_clr,
++    output wire [1:0]  chip,            // valor para sel_o = chip
++    output wire        qpi_set,
++    // ESPERA
++    output wire        t_go,
++    output reg  [1:0]  t_sel,
++    input  wire        T_DONE,
++    // SERIAL
++    output wire        start,
++    output reg  [1:0]  dir,
++    output reg  [2:0]  d_sel,
++    output reg  [3:0]  ciclos,
++    output wire [31:0] dato_cmd,        // {CMD[k], 24'b0}
++    input  wire        DONE
++);
++    localparam SEL_PWR = 2'b00, SEL_DEC = 2'b01, SEL_GAP = 2'b10;
++    localparam TX = 2'b00;
++    localparam D_CERO = 3'b000, D_CMD = 3'b001;
++
++    // ------------------------------------------------------------------ datapath
++    reg  [1:0] k;                       // contador k (comando)
++    reg  [1:0] chip_r;                  // contador chip
++    reg  [7:0] cmd;                     // ROM CMD
++    wire       z_k, z_chip;
++    wire       k_clr, k_inc, chip_clr, chip_inc;
++
++    assign z_k    = (k == 2'd2);        // comparador k == 2 ?
++    assign z_chip = (chip_r == 2'd3);   // comparador chip == 3 ?
++
++    always @(*) begin                   // CMD = {0x66, 0x99, 0x35}
++        case (k)
++            2'd0:    cmd = 8'h66;       // reset enable
++            2'd1:    cmd = 8'h99;       // reset
++            default: cmd = 8'h35;       // entrar a QPI
++        endcase
++    end
++
++    assign dato_cmd = {cmd, 24'd0};     // cables {CMD[k], 24'b0}
++    assign chip     = chip_r;
++
++    always @(posedge clk) begin
++        if (reset)          k <= 2'd0;
++        else if (k_clr)     k <= 2'd0;               // k = 0
++        else if (k_inc)     k <= k + 2'd1;           // k ++
++    end
++
++    always @(posedge clk) begin
++        if (reset)          chip_r <= 2'd0;
++        else if (chip_clr)  chip_r <= 2'd0;          // chip = 0
++        else if (chip_inc)  chip_r <= chip_r + 2'd1; // chip ++
++    end
++
++    // ---------------------------------------------------------- CTRL_INIT (E6)
++    localparam I_RESET = 4'd0,  I_PWR   = 4'd1,  I_PWR_W = 4'd2,  I_SEL   = 4'd3,
++               I_CE    = 4'd4,  I_CE_W  = 4'd5,  I_TX    = 4'd6,  I_TX_W  = 4'd7,
++               I_CEOFF = 4'd8,  I_GAP_W = 4'd9,  I_KINC  = 4'd10, I_CHIP  = 4'd11,
++               I_END   = 4'd12, I_DONE  = 4'd13;
++    reg [3:0] estado;
++
++    always @(posedge clk) begin
++        if (reset)
++            estado <= I_RESET;          // rombo ¿reset liberado? (NO)
++        else case (estado)
++            I_RESET:               estado <= I_PWR;     // reset liberado
++            I_PWR  :               estado <= I_PWR_W;   // ESPERA(T_PWR)
++            I_PWR_W: if (T_DONE)   estado <= I_SEL;
++            I_SEL  :               estado <= I_CE;      // sel_o = chip
++            I_CE   :               estado <= I_CE_W;    // ACTIVAR_CHIP()
++            I_CE_W : if (T_DONE)   estado <= I_TX;
++            I_TX   :               estado <= I_TX_W;    // SERIAL(TX, {CMD[k], 24'b0}, 8)
++            I_TX_W : if (DONE)     estado <= I_CEOFF;
++            I_CEOFF:               estado <= I_GAP_W;   // LIBERAR_CHIP(T_GAP)
++            I_GAP_W: if (T_DONE) begin                   // rombos k == 2 ? y chip == 3 ?
++                         if (!z_k)        estado <= I_KINC;
++                         else if (!z_chip) estado <= I_CHIP;
++                         else              estado <= I_END;
++                     end
++            I_KINC :               estado <= I_CE;      // k ++
++            I_CHIP :               estado <= I_SEL;     // chip ++ ; k = 0
++            I_END  :               estado <= I_DONE;    // qpi = 1 ; sel_o = 00
++            I_DONE :               estado <= I_DONE;    // siempre (hasta el próximo reset)
++            default:               estado <= I_RESET;
++        endcase
++    end
++
++    // Salidas de Moore
++    assign busy_i      = (estado != I_END) && (estado != I_DONE);
++    assign ce_off      = (estado == I_RESET) | (estado == I_CEOFF);
++    assign ce_on       = (estado == I_CE);
++    assign sel_clr     = (estado == I_RESET) | (estado == I_END);
++    assign sel_ld_chip = (estado == I_SEL);
++    assign chip_clr    = (estado == I_RESET);
++    assign chip_inc    = (estado == I_CHIP);
++    assign k_clr       = (estado == I_RESET) | (estado == I_CHIP);
++    assign k_inc       = (estado == I_KINC);
++    assign qpi_set     = (estado == I_END);
++    assign init_done   = (estado == I_DONE);
++    assign t_go        = (estado == I_PWR) | (estado == I_CE) | (estado == I_CEOFF);
++    assign start       = (estado == I_TX);
++
++    always @(*) begin
++        t_sel = SEL_PWR;  dir = TX;  d_sel = D_CERO;  ciclos = 4'd0;
++        case (estado)
++            I_PWR  : t_sel = SEL_PWR;
++            I_CE   : t_sel = SEL_DEC;
++            I_CEOFF: t_sel = SEL_GAP;
++            I_TX   : begin dir = TX; d_sel = D_CMD; ciclos = 4'd8; end
++            default: ;
++        endcase
++    end
++
++endmodule
++`default_nettype wire
+diff --git a/rtl/cores/spiram/lectura.v b/rtl/cores/spiram/lectura.v
+new file mode 100644
+index 0000000..ebe92d6
+--- /dev/null
++++ b/rtl/cores/spiram/lectura.v
+@@ -0,0 +1,76 @@
++`timescale 1ns/1ps
++`default_nettype none
++// =============================================================================
++// lectura.v
++// Bloque B11 (LECTURA) · Diagrama de estados E10_LECTURA
++// Funcional 10_LECTURA: ciclos de espera, PAUSA_CEM y recepción de la palabra
++// en QPI: rx = SERIAL(RX, 32'b0, 8); palabra = swap(rx). rx es el registro sr.
++// =============================================================================
++module lectura #(
++    parameter N_DUMMY = 6               // ciclos de espera de la lectura 0xEB
++) (
++    input  wire        clk,
++    input  wire        reset,
++    input  wire        go_lec,          // <- ACCESO
++    output wire        done_lec,
++    input  wire [31:0] sr,              // rx: valor devuelto por SERIAL
++    output reg  [31:0] palabra,         // -> ACCESO (rdata = palabra)
++    // PAUSA_CEM
++    output wire        go_pau,
++    input  wire        done_pau,
++    // SERIAL
++    output wire        start,
++    output reg  [1:0]  dir,
++    output reg  [2:0]  d_sel,
++    output reg  [3:0]  ciclos,
++    input  wire        DONE
++);
++    localparam [3:0] NDUM = N_DUMMY;
++    localparam RX = 2'b01, DUMMY = 2'b10;
++    localparam D_CERO = 3'b000;
++
++    // ------------------------------------------------------------------ datapath
++    wire pal_ld;
++    always @(posedge clk) begin         // palabra = {rx[7:0], rx[15:8], rx[23:16], rx[31:24]}
++        if (reset)       palabra <= 32'd0;
++        else if (pal_ld) palabra <= {sr[7:0], sr[15:8], sr[23:16], sr[31:24]};   // swap(sr)
++    end
++
++    // ---------------------------------------------------------- CTRL_LEC (E10)
++    localparam L_IDLE = 3'd0, L_DUM = 3'd1, L_DUM_W = 3'd2, L_PAU = 3'd3,
++               L_PAU_W = 3'd4, L_RX = 3'd5, L_RX_W = 3'd6, L_FIN = 3'd7;
++    reg [2:0] estado;
++
++    always @(posedge clk) begin
++        if (reset)
++            estado <= L_IDLE;
++        else case (estado)
++            L_IDLE : if (go_lec)   estado <= L_DUM;    // inicio LECTURA(...)
++            L_DUM  :               estado <= L_DUM_W;  // SERIAL(DUMMY, 32'b0, N_DUMMY)
++            L_DUM_W: if (DONE)     estado <= L_PAU;
++            L_PAU  :               estado <= L_PAU_W;  // PAUSA_CEM(...)
++            L_PAU_W: if (done_pau) estado <= L_RX;
++            L_RX   :               estado <= L_RX_W;   // rx = SERIAL(RX, 32'b0, 8)
++            L_RX_W : if (DONE)     estado <= L_FIN;
++            L_FIN  :               estado <= L_IDLE;   // FIN: devuelve palabra
++            default:               estado <= L_IDLE;
++        endcase
++    end
++
++    // Salidas de Moore
++    assign start    = (estado == L_DUM) | (estado == L_RX);
++    assign go_pau   = (estado == L_PAU);
++    assign pal_ld   = (estado == L_FIN);
++    assign done_lec = (estado == L_FIN);
++
++    always @(*) begin
++        dir = 2'b00;  d_sel = D_CERO;  ciclos = 4'd0;
++        case (estado)
++            L_DUM: begin dir = DUMMY; d_sel = D_CERO; ciclos = NDUM; end
++            L_RX : begin dir = RX;    d_sel = D_CERO; ciclos = 4'd8; end
++            default: ;
++        endcase
++    end
++
++endmodule
++`default_nettype wire
+diff --git a/rtl/cores/spiram/pausa_cem.v b/rtl/cores/spiram/pausa_cem.v
+new file mode 100644
+index 0000000..1e7f63c
+--- /dev/null
++++ b/rtl/cores/spiram/pausa_cem.v
+@@ -0,0 +1,88 @@
++`timescale 1ns/1ps
++`default_nettype none
++// =============================================================================
++// pausa_cem.v
++// Bloque B5 (PAUSA_CEM) · Diagrama de estados E5_PAUSA_CEM
++// Funcional 11_PAUSA_CEM (con 12_ACTIVAR_CHIP y 13_LIBERAR_CHIP en línea)
++// Si VIGILANTE_CEM avisó (t_cem = 1), libera la memoria para que refresque,
++// la vuelve a activar y reenvía el encabezado (opcode, dirección y, en
++// lectura, los ciclos de espera). No tiene datapath propio.
++// =============================================================================
++module pausa_cem #(
++    parameter N_DUMMY = 6               // ciclos de espera de la lectura 0xEB
++) (
++    input  wire       clk,
++    input  wire       reset,
++    input  wire       go_pau,           // <- ESCRITURA, LECTURA
++    output wire       done_pau,
++    input  wire       t_cem,            // <- VIGILANTE_CEM
++    input  wire       we_r,             // <- ACCESO
++    // registro ce_n_o (LIBERAR_CHIP / ACTIVAR_CHIP en línea)
++    output wire       ce_off,
++    output wire       ce_on,
++    // ESPERA
++    output wire       t_go,
++    output reg  [1:0] t_sel,
++    input  wire       T_DONE,
++    // SERIAL
++    output wire       start,
++    output reg  [1:0] dir,
++    output reg  [2:0] d_sel,
++    output reg  [3:0] ciclos,
++    input  wire       DONE,
++    // DIRECCIONAMIENTO
++    output wire       go_dir,
++    input  wire       done_dir
++);
++    localparam [3:0] NDUM = N_DUMMY;
++    localparam SEL_DEC = 2'b01, SEL_CPH = 2'b11;
++    localparam TX = 2'b00, DUMMY = 2'b10;
++    localparam D_CERO = 3'b000, D_OP = 3'b010;
++
++    localparam P_IDLE  = 4'd0,  P_CEOFF = 4'd1,  P_CPH_W = 4'd2,  P_CEON  = 4'd3,
++               P_DEC_W = 4'd4,  P_OP    = 4'd5,  P_OP_W  = 4'd6,  P_DIR   = 4'd7,
++               P_DIR_W = 4'd8,  P_DUM   = 4'd9,  P_DUM_W = 4'd10, P_FIN   = 4'd11;
++    reg [3:0] estado;
++
++    always @(posedge clk) begin
++        if (reset)
++            estado <= P_IDLE;
++        else case (estado)
++            P_IDLE : if (go_pau)                       // rombo t_cem == 1 ?
++                         estado <= t_cem ? P_CEOFF : P_FIN;
++            P_CEOFF:                 estado <= P_CPH_W;  // LIBERAR_CHIP(T_CPH)
++            P_CPH_W: if (T_DONE)     estado <= P_CEON;
++            P_CEON :                 estado <= P_DEC_W;  // ACTIVAR_CHIP()
++            P_DEC_W: if (T_DONE)     estado <= P_OP;
++            P_OP   :                 estado <= P_OP_W;   // SERIAL(TX, {OP, 24'b0}, 2)
++            P_OP_W : if (DONE)       estado <= P_DIR;
++            P_DIR  :                 estado <= P_DIR_W;  // DIRECCIONAMIENTO(addr_r)
++            P_DIR_W: if (done_dir)   estado <= we_r ? P_FIN : P_DUM;   // rombo we_r == 0 ?
++            P_DUM  :                 estado <= P_DUM_W;  // SERIAL(DUMMY, 32'b0, N_DUMMY)
++            P_DUM_W: if (DONE)       estado <= P_FIN;
++            P_FIN  :                 estado <= P_IDLE;   // FIN: retorna
++            default:                 estado <= P_IDLE;
++        endcase
++    end
++
++    // Salidas de Moore
++    assign ce_off   = (estado == P_CEOFF);
++    assign ce_on    = (estado == P_CEON);
++    assign t_go     = (estado == P_CEOFF) | (estado == P_CEON);
++    assign start    = (estado == P_OP) | (estado == P_DUM);
++    assign go_dir   = (estado == P_DIR);
++    assign done_pau = (estado == P_FIN);
++
++    always @(*) begin
++        t_sel  = 2'b00;  dir = TX;  d_sel = D_CERO;  ciclos = 4'd0;
++        case (estado)
++            P_CEOFF: t_sel = SEL_CPH;
++            P_CEON : t_sel = SEL_DEC;
++            P_OP   : begin dir = TX;    d_sel = D_OP;   ciclos = 4'd2;    end
++            P_DUM  : begin dir = DUMMY; d_sel = D_CERO; ciclos = NDUM;    end
++            default: ;
++        endcase
++    end
++
++endmodule
++`default_nettype wire
+diff --git a/rtl/cores/spiram/reloj.v b/rtl/cores/spiram/reloj.v
+new file mode 100644
+index 0000000..1a0a3d8
+--- /dev/null
++++ b/rtl/cores/spiram/reloj.v
+@@ -0,0 +1,56 @@
++`timescale 1ns/1ps
++`default_nettype none
++// =============================================================================
++// reloj.v
++// Bloque B1 (RELOJ) · Diagrama de estados E1_RELOJ · Funcional 1_RELOJ
++// Proceso concurrente P2: mientras SERIAL mantiene en = 1, genera el pulso
++// sclk_tick que autoriza cada medio periodo de SCLK (cada DIV_H ciclos de clk).
++// =============================================================================
++module reloj #(
++    parameter DIV_H = 1                 // ciclos de clk por medio periodo de SCLK
++) (
++    input  wire clk,
++    input  wire reset,
++    input  wire en,                     // <- SERIAL
++    output wire sclk_tick               // -> SERIAL
++);
++    // ------------------------------------------------------------------ datapath
++    reg  [3:0] div_cnt;                 // contador div_cnt (4 bits)
++    wire       tc;                      // comparador div_cnt == DIV_H - 1 ?
++    wire       div_clr, div_en, tick_en;
++
++    assign tc = (div_cnt == DIV_H - 1);
++
++    always @(posedge clk) begin
++        if (reset)
++            div_cnt <= 4'd0;            // valores de reset: div_cnt = 0
++        else if (div_clr | tc)          // OR -> CLR
++            div_cnt <= 4'd0;
++        else if (div_en)                // caja div_cnt ++
++            div_cnt <= div_cnt + 4'd1;
++    end
++
++    assign sclk_tick = tick_en & tc;    // AND: caja sclk_tick = 1
++
++    // ------------------------------------------------------- CTRL_RELOJ (E1)
++    localparam R_STOP = 1'b0,
++               R_RUN  = 1'b1;
++    reg estado;
++
++    always @(posedge clk) begin
++        if (reset)
++            estado <= R_STOP;           // estado de reset
++        else case (estado)
++            R_STOP: if (en)  estado <= R_RUN;   // rombo en == 1 ?
++            R_RUN : if (!en) estado <= R_STOP;
++            default:         estado <= R_STOP;
++        endcase
++    end
++
++    // Salidas de Moore
++    assign div_clr = (estado == R_STOP);
++    assign div_en  = (estado == R_RUN);
++    assign tick_en = (estado == R_RUN);
++
++endmodule
++`default_nettype wire
+diff --git a/rtl/cores/spiram/serial.v b/rtl/cores/spiram/serial.v
+new file mode 100644
+index 0000000..e7af3af
+--- /dev/null
++++ b/rtl/cores/spiram/serial.v
+@@ -0,0 +1,167 @@
++`timescale 1ns/1ps
++`default_nettype none
++// =============================================================================
++// serial.v
++// Bloque B4 (SERIAL) · Diagrama de estados E4_SERIAL · Funcional 4_SERIAL
++// Subrutina SERIAL(dir, dato, ciclos) de P1 con handshake: start (llamada) /
++// DONE (retorno). Por cada ciclo de SCLK desplaza 1 bit (SPI, qpi = 0) o
++// 4 bits (QPI, qpi = 1). Cada medio periodo de SCLK lo autoriza el pulso
++// sclk_tick de RELOJ: las órdenes marcadas con * en E4 solo se ejecutan cuando
++// sclk_tick = 1.
++//
++// Los parámetros de la llamada (ciclos y la selección del argumento dato) se
++// guardan en S_IDLE con ciclos_ld, en el mismo flanco en que llega start,
++// porque quien llama solo los mantiene durante su estado de llamada.
++// =============================================================================
++module serial (
++    input  wire        clk,
++    input  wire        reset,
++    // llamada SERIAL(dir, dato, ciclos)
++    input  wire        start,           // pulso de llamada
++    input  wire [1:0]  dir,             // 00 TX · 01 RX · 10 DUMMY
++    input  wire [2:0]  d_sel,           // 000 CERO · 001 CMD · 010 OP · 011 A · 100 PTX
++    input  wire [3:0]  ciclos,          // ciclos de SCLK de la llamada
++    output wire        DONE,            // pulso de retorno
++    // entradas de MUX dato (posibles valores del argumento dato)
++    input  wire [31:0] dato_cmd,        // {CMD[k], 24'b0}  (INICIALIZACIÓN)
++    input  wire [31:0] dato_op,         // {OP, 24'b0}      (ACCESO)
++    input  wire [31:0] dato_a,          // {A, 8'b0}        (DIRECCIONAMIENTO)
++    input  wire [31:0] dato_ptx,        // palabra_tx       (ESCRITURA)
++    input  wire        qpi,             // registro qpi: 0 = SPI, 1 = QPI
++    // RELOJ (P2)
++    output wire        en,
++    input  wire        sclk_tick,
++    // valor devuelto por SERIAL (rx)
++    output reg  [31:0] sr,
++    // pines de las memorias
++    output reg         sclk_o,          // SCLK, pin 6
++    inout  wire [3:0]  sio_io           // SIO3..SIO0, pines 7, 3, 2, 5
++);
++    localparam TX     = 2'b00;
++    localparam D_CMD  = 3'b001,
++               D_OP   = 3'b010,
++               D_A    = 3'b011,
++               D_PTX  = 3'b100;
++
++    // ------------------------------------------------------------------ datapath
++    reg  [3:0]  ciclos_r;               // registro ciclos
++    reg  [2:0]  d_sel_r;                // registro de la selección de dato
++    reg  [31:0] dato;                   // MUX dato
++    reg  [3:0]  cnt;                    // contador cnt
++    reg  [3:0]  sio_out;                // registro sio_out
++    reg  [3:0]  oe;                     // registro oe
++    wire [3:0]  sio_in;
++    wire        z_last;                 // comparador cnt == ciclos ? (anticipado)
++
++    wire ciclos_ld, cnt_clr, sr_ld, oe_tx, oe_off;
++    wire sclk_lo, sio_ld, sclk_hi, sr_sh, cnt_inc;   // órdenes con *
++
++    always @(*) begin
++        case (d_sel_r)
++            D_CMD:   dato = dato_cmd;
++            D_OP:    dato = dato_op;
++            D_A:     dato = dato_a;
++            D_PTX:   dato = dato_ptx;
++            default: dato = 32'd0;      // CERO: 32'b0
++        endcase
++    end
++
++    // z_last vale 1 en el último ciclo de SCLK: compara antes de incrementar
++    assign z_last = ((cnt + 4'd1) == ciclos_r);
++
++    always @(posedge clk) begin         // recepción de los parámetros
++        if (reset) begin
++            ciclos_r <= 4'd0;
++            d_sel_r  <= 3'd0;
++        end else if (ciclos_ld) begin
++            ciclos_r <= ciclos;
++            d_sel_r  <= d_sel;
++        end
++    end
++
++    always @(posedge clk) begin
++        if (reset)        cnt <= 4'd0;
++        else if (cnt_clr) cnt <= 4'd0;               // cnt = 0
++        else if (cnt_inc) cnt <= cnt + 4'd1;         // cnt ++
++    end
++
++    always @(posedge clk) begin
++        if (reset)
++            sr <= 32'd0;
++        else if (sr_ld)
++            sr <= dato;                              // sr = dato
++        else if (sr_sh)
++            sr <= qpi ? {sr[27:0], sio_in[3:0]}      // QPI: entra sio_in[3:0]
++                      : {sr[30:0], sio_in[1]};       // SPI: entra SO (SIO1)
++    end
++
++    always @(posedge clk) begin
++        if (reset)
++            sio_out <= 4'b0000;
++        else if (sio_ld)
++            sio_out <= qpi ? sr[31:28]               // MUX sio_out
++                           : {3'b000, sr[31]};
++    end
++
++    always @(posedge clk) begin
++        if (reset)       oe <= 4'b1111;
++        else if (oe_tx)  oe <= qpi ? 4'b1111 : 4'b0001;  // MUX oe
++        else if (oe_off) oe <= 4'b0000;                  // bus libre
++    end
++
++    always @(posedge clk) begin
++        if (reset)        sclk_o <= 1'b0;
++        else if (sclk_hi) sclk_o <= 1'b1;
++        else if (sclk_lo) sclk_o <= 1'b0;
++    end
++
++    // TRI x4: oe habilita sio_out en cada pin; sio_in lee el pin
++    assign sio_io[0] = oe[0] ? sio_out[0] : 1'bz;
++    assign sio_io[1] = oe[1] ? sio_out[1] : 1'bz;
++    assign sio_io[2] = oe[2] ? sio_out[2] : 1'bz;
++    assign sio_io[3] = oe[3] ? sio_out[3] : 1'bz;
++    assign sio_in    = sio_io;
++
++    // ------------------------------------------------------ CTRL_SERIAL (E4)
++    localparam S_IDLE  = 3'd0,
++               S_LD_TX = 3'd1,
++               S_LD_RX = 3'd2,
++               S_LO    = 3'd3,
++               S_HI    = 3'd4,
++               S_FIN   = 3'd5,
++               S_END   = 3'd6;
++    reg [2:0] estado;
++
++    always @(posedge clk) begin
++        if (reset)
++            estado <= S_IDLE;
++        else case (estado)
++            S_IDLE : if (start)     estado <= (dir == TX) ? S_LD_TX : S_LD_RX;  // rombo dir == TX ?
++            S_LD_TX:                estado <= S_LO;
++            S_LD_RX:                estado <= S_LO;
++            S_LO   : if (sclk_tick) estado <= S_HI;
++            S_HI   : if (sclk_tick) estado <= z_last ? S_FIN : S_LO;           // rombo cnt == ciclos ?
++            S_FIN  : if (sclk_tick) estado <= S_END;
++            S_END  :                estado <= S_IDLE;                           // FIN: devuelve sr
++            default:                estado <= S_IDLE;
++        endcase
++    end
++
++    // Salidas de Moore
++    assign ciclos_ld = (estado == S_IDLE);
++    assign cnt_clr   = (estado == S_LD_TX) | (estado == S_LD_RX);
++    assign sr_ld     = (estado == S_LD_TX);
++    assign oe_tx     = (estado == S_LD_TX);
++    assign oe_off    = (estado == S_LD_RX) | (estado == S_END);
++    assign en        = (estado == S_LD_TX) | (estado == S_LD_RX) | (estado == S_LO) |
++                       (estado == S_HI)    | (estado == S_FIN);
++    assign DONE      = (estado == S_END);
++    // Salidas con * (AND con sclk_tick)
++    assign sclk_lo   = ((estado == S_LO) | (estado == S_FIN)) & sclk_tick;
++    assign sio_ld    = (estado == S_LO) & sclk_tick;
++    assign sclk_hi   = (estado == S_HI) & sclk_tick;
++    assign sr_sh     = (estado == S_HI) & sclk_tick;
++    assign cnt_inc   = (estado == S_HI) & sclk_tick;
++
++endmodule
++`default_nettype wire
+diff --git a/rtl/cores/spiram/sim/aps6404l_modelo.v b/rtl/cores/spiram/sim/aps6404l_modelo.v
+new file mode 100644
+index 0000000..2a339b5
+--- /dev/null
++++ b/rtl/cores/spiram/sim/aps6404l_modelo.v
+@@ -0,0 +1,175 @@
++`timescale 1ns/1ps
++// =============================================================================
++// aps6404l_modelo.v  ·  SOLO SIMULACIÓN (no sintetizable)
++// Modelo de comportamiento de la PSRAM APS6404L-3SQR para los testbenches.
++//
++// Comandos soportados
++//   SPI (1 bit por ciclo en SIO0): 0x66 reset enable, 0x99 reset,
++//                                  0x35 entrar a QPI
++//   QPI (4 bits por ciclo):        0xEB lectura rápida (6 ciclos de espera),
++//                                  0x38 escritura, 0x66, 0x99, 0xF5 salir de QPI
++// Comprobaciones (cada violación incrementa "errores" y se informa):
++//   - ningún comando antes de T_PU (150 us de encendido)
++//   - SCLK en bajo cuando baja CE# (modo SPI 0)
++//   - tCPH: CE# en alto al menos T_CPH entre transacciones
++//   - tCEM: CE# en bajo como máximo T_CEM
++//   - tRST: después de 0x99, CE# en alto al menos T_RST
++//   - 0x99 solo justo después de 0x66; comandos completos; nada de SCLK extra
++// La memoria simulada tiene 2^MEM_BITS bytes (se usan los bits bajos de la
++// dirección).
++// =============================================================================
++module aps6404l_modelo #(
++    parameter ID       = 0,
++    parameter MEM_BITS = 16,
++    parameter T_PU     = 150000,        // ns
++    parameter T_CPH    = 18,            // ns
++    parameter T_CEM    = 8000,          // ns
++    parameter T_RST    = 50,            // ns
++    parameter N_WAIT   = 6,             // ciclos de espera de 0xEB
++    parameter T_ACLK   = 2              // ns, retardo de la salida tras SCLK
++) (
++    input  wire       ce_n,
++    input  wire       sclk,
++    inout  wire [3:0] sio
++);
++    localparam F_CMD = 0, F_ADDR = 1, F_WAIT = 2, F_RDATA = 3, F_WDATA = 4,
++               F_HECHO = 5, F_IGNORA = 6;
++
++    reg  [7:0]  mem [0:(1<<MEM_BITS)-1];
++    reg         qpi;
++    reg         rst_en;
++    reg  [3:0]  dout;
++    reg         doe;
++    reg  [7:0]  cmd;
++    reg  [23:0] adr;
++    reg  [3:0]  nib_alto;
++    reg         lectura;
++    integer     fase, nbits, nwait, nib;
++    integer     errores, n_resets, n_escritos, n_leidos, n_transacciones;
++    realtime    t_baja, t_sube, t_reset, max_baja;
++    reg         hubo_subida, reset_pend;
++    integer     i;
++
++    assign sio = doe ? dout : 4'bzzzz;
++
++    initial begin
++        for (i = 0; i < (1<<MEM_BITS); i = i + 1) mem[i] = 8'h00;
++        qpi = 1'b0;  rst_en = 1'b0;  doe = 1'b0;  dout = 4'h0;
++        fase = F_HECHO;  nbits = 0;  nwait = 0;  nib = 0;  cmd = 8'h00;  adr = 24'h0;
++        errores = 0;  n_resets = 0;  n_escritos = 0;  n_leidos = 0;  n_transacciones = 0;
++        hubo_subida = 1'b0;  reset_pend = 1'b0;  max_baja = 0;  t_baja = 0;  t_sube = 0;  t_reset = 0;
++        lectura = 1'b0;  nib_alto = 4'h0;
++    end
++
++    task error;
++        input [8*64-1:0] msg;
++        begin
++            errores = errores + 1;
++            $display("ERROR [PSRAM%0d] t=%0t ns: %0s", ID, $realtime, msg);
++        end
++    endtask
++
++    // ------------------------------------------------------------------ CE#
++    always @(negedge ce_n) begin
++        if ($realtime < T_PU)                                   error("comando antes del tiempo de encendido");
++        if (sclk !== 1'b0)                                      error("SCLK no esta en bajo al bajar CE# (modo 0)");
++        if (hubo_subida && ($realtime - t_sube) < T_CPH)        error("tCPH: CE# en alto muy poco tiempo");
++        if (reset_pend && ($realtime - t_reset) < T_RST)        error("tRST: CE# bajo antes de terminar el reset");
++        reset_pend = 1'b0;
++        t_baja = $realtime;
++        fase   = F_CMD;  nbits = 0;  cmd = 8'h00;  doe = 1'b0;
++        n_transacciones = n_transacciones + 1;
++    end
++
++    always @(posedge ce_n) begin
++        if (n_transacciones > 0) begin
++            if (($realtime - t_baja) > T_CEM)  error("tCEM: CE# en bajo demasiado tiempo");
++            if (($realtime - t_baja) > max_baja) max_baja = $realtime - t_baja;
++            t_sube = $realtime;  hubo_subida = 1'b1;
++            doe = 1'b0;
++            if (fase == F_CMD && nbits != 0)  error("comando incompleto");
++            if (fase == F_HECHO) begin            // comandos que se ejecutan al subir CE#
++                case (cmd)
++                    8'h66: rst_en = 1'b1;
++                    8'h99: begin
++                               if (!rst_en) error("0x99 sin 0x66 inmediatamente antes");
++                               else begin
++                                   qpi = 1'b0;  n_resets = n_resets + 1;
++                                   t_reset = $realtime;  reset_pend = 1'b1;
++                               end
++                               rst_en = 1'b0;
++                           end
++                    8'h35: begin qpi = 1'b1; rst_en = 1'b0; end
++                    8'hF5: begin qpi = 1'b0; rst_en = 1'b0; end
++                    default: ;
++                endcase
++            end else
++                rst_en = 1'b0;
++            fase = F_HECHO;
++        end
++    end
++
++    // ------------------------------------------------------ flanco de subida
++    always @(posedge sclk) begin
++        if (ce_n == 1'b0) begin
++            case (fase)
++                F_CMD: begin
++                    if (qpi) begin cmd = {cmd[3:0], sio};    nbits = nbits + 4; end
++                    else     begin cmd = {cmd[6:0], sio[0]}; nbits = nbits + 1; end
++                    if (nbits == 8) begin
++                        nbits = 0;
++                        case (cmd)
++                            8'h66, 8'h99, 8'h35, 8'hF5: fase = F_HECHO;
++                            8'hEB, 8'h38: begin
++                                if (!qpi) error("0xEB / 0x38 solo se modelan en QPI");
++                                lectura = (cmd == 8'hEB);
++                                fase = F_ADDR;  adr = 24'h0;
++                            end
++                            default: begin
++                                error("comando no soportado");
++                                fase = F_IGNORA;
++                            end
++                        endcase
++                    end
++                end
++                F_ADDR: begin
++                    adr = {adr[19:0], sio};  nbits = nbits + 4;
++                    if (nbits == 24) begin
++                        nbits = 0;
++                        if (lectura) begin fase = F_WAIT;  nwait = 0; end
++                        else         begin fase = F_WDATA; nib   = 0; end
++                    end
++                end
++                F_WAIT: begin
++                    nwait = nwait + 1;
++                    if (nwait == N_WAIT) begin fase = F_RDATA; nib = 0; end
++                end
++                F_WDATA: begin
++                    if (nib == 0) begin nib_alto = sio; nib = 1; end
++                    else begin
++                        mem[adr[MEM_BITS-1:0]] = {nib_alto, sio};
++                        adr = adr + 24'd1;  nib = 0;  n_escritos = n_escritos + 1;
++                    end
++                end
++                F_RDATA: ;                            // la memoria saca el dato en la bajada
++                F_HECHO: error("ciclos de SCLK de mas despues de un comando de 8 bits");
++                default: ;
++            endcase
++        end
++    end
++
++    // ------------------------------------------------------ flanco de bajada
++    always @(negedge sclk) begin
++        if (ce_n == 1'b0 && fase == F_RDATA) begin
++            if (nib == 0) begin
++                dout <= #(T_ACLK) mem[adr[MEM_BITS-1:0]][7:4];
++                nib = 1;
++            end else begin
++                dout <= #(T_ACLK) mem[adr[MEM_BITS-1:0]][3:0];
++                adr = adr + 24'd1;  nib = 0;  n_leidos = n_leidos + 1;
++            end
++            doe <= #(T_ACLK) 1'b1;
++        end
++    end
++
++endmodule
+diff --git a/rtl/cores/spiram/sim/sn74hcs138_modelo.v b/rtl/cores/spiram/sim/sn74hcs138_modelo.v
+new file mode 100644
+index 0000000..41ce357
+--- /dev/null
++++ b/rtl/cores/spiram/sim/sn74hcs138_modelo.v
+@@ -0,0 +1,31 @@
++`timescale 1ns/1ps
++// =============================================================================
++// sn74hcs138_modelo.v  ·  SOLO SIMULACIÓN (no sintetizable)
++// Modelo del decodificador 3 a 8 SN74HCS138 para los testbenches.
++// Conexión en la placa: A0 <- sel_o[0], A1 <- sel_o[1], A2 = 0,
++// G2A# <- ce_n_o, G2B# = 0, G1 = 1; Y0..Y3 -> CE# de las memorias 0..3.
++// Avisa si cambian A2..A0 con el decodificador habilitado, porque eso puede
++// producir un pulso espurio en el CE# de otra memoria.
++// =============================================================================
++module sn74hcs138_modelo #(
++    parameter TPD = 20                  // ns, retardo de propagación (máx. 53 ns)
++) (
++    input  wire       a0, a1, a2,
++    input  wire       g1, g2a_n, g2b_n,
++    output wire [7:0] y_n
++);
++    wire       hab = g1 & ~g2a_n & ~g2b_n;
++    wire [2:0] a   = {a2, a1, a0};
++    integer    errores;
++
++    initial errores = 0;
++
++    assign #(TPD) y_n = hab ? ~(8'b0000_0001 << a) : 8'hFF;
++
++    always @(a) begin
++        if (hab === 1'b1 && $realtime > 0) begin
++            errores = errores + 1;
++            $display("ERROR [138] t=%0t ns: A2..A0 cambiaron con el decodificador habilitado", $realtime);
++        end
++    end
++endmodule
+diff --git a/rtl/cores/spiram/spiram_ctrl.v b/rtl/cores/spiram/spiram_ctrl.v
+new file mode 100644
+index 0000000..f09e9b5
+--- /dev/null
++++ b/rtl/cores/spiram/spiram_ctrl.v
+@@ -0,0 +1,223 @@
++`timescale 1ns/1ps
++`default_nettype none
++// =============================================================================
++// spiram_ctrl.v
++// Bloque B0 (SPIRAM_CTRL, diagrama general) · Diagrama de estados E0_GENERAL
++// Funcional 0_PROCESOS
++// Controlador Quad-SPI para 4 memorias APS6404L-3SQR (8 MB cada una) con
++// selección por SN74HCS138. Interfaz de la caja negra: una petición de lectura
++// o escritura de una palabra de 32 bits (cs, rd, wr, addr, wdata) y las
++// señales de ocupado wbusy / rbusy.
++//
++//   P1 (proceso principal): UNIDAD DE CONTROL (INICIALIZACIÓN, ACCESO,
++//       DIRECCIONAMIENTO, ESCRITURA, LECTURA, PAUSA_CEM) + SERIAL + ESPERA
++//   P2: RELOJ            P3: VIGILANTE_CEM
++//
++// Aquí están los registros compartidos (ce_n_o, sel_o, qpi) y las compuertas
++// OR que combinan las llamadas de varias FSM a un mismo método: cada FSM pone
++// sus salidas de llamada en 0 fuera de su estado de llamada, y nunca hay dos
++// llamadas simultáneas al mismo método.
++// =============================================================================
++module spiram_ctrl #(
++    parameter DIV_H     = 1,            // SCLK = clk / (2 * DIV_H) = 13,5 MHz
++    parameter T_PWR     = 4050,         // 150 us a 27 MHz
++    parameter T_DEC     = 2,
++    parameter T_GAP     = 2,
++    parameter T_CPH     = 2,
++    parameter T_CEM_LIM = 88,
++    parameter N_DUMMY   = 6
++) (
++    input  wire        clk,
++    input  wire        reset,           // activo en alto
++    // petición
++    input  wire        cs,
++    input  wire        rd,
++    input  wire        wr,
++    input  wire [24:0] addr,            // dirección de byte (palabras alineadas)
++    input  wire [31:0] wdata,
++    output wire [31:0] rdata,
++    output wire        wbusy,
++    output wire        rbusy,
++    // memorias y decodificador
++    output wire        sclk_o,          // SCLK, pin 6 de las memorias
++    inout  wire [3:0]  sio_io,          // SIO3..SIO0, pines 7, 3, 2, 5
++    output reg         ce_n_o,          // -> SN74HCS138 G0# (pin 4)
++    output reg  [1:0]  sel_o            // -> SN74HCS138 A1 (pin 2), A0 (pin 1)
++);
++    // ------------------------------------------------------- señales internas
++    // INICIALIZACIÓN
++    wire        i_busy, i_init_done, i_ce_on, i_ce_off, i_sel_ld_chip, i_sel_clr, i_qpi_set;
++    wire [1:0]  i_chip;
++    wire        i_t_go, i_start;
++    wire [1:0]  i_t_sel, i_dir;
++    wire [2:0]  i_d_sel;
++    wire [3:0]  i_ciclos;
++    wire [31:0] dato_cmd;
++    // ACCESO
++    wire [24:0] addr_r;
++    wire [31:0] wdata_r;
++    wire        we_r;
++    wire [31:0] dato_op;
++    wire        a_sel_ld_dec, a_ce_on, a_ce_off, a_t_go, a_start, a_go_dir, go_esc, go_lec;
++    wire [1:0]  a_t_sel, a_dir;
++    wire [2:0]  a_d_sel;
++    wire [3:0]  a_ciclos;
++    // DECODIFICACIÓN
++    wire [1:0]  sel;
++    // DIRECCIONAMIENTO
++    wire        done_dir, d_start;
++    wire [1:0]  d_dir;
++    wire [2:0]  d_d_sel;
++    wire [3:0]  d_ciclos;
++    wire [31:0] dato_a;
++    // ESCRITURA
++    wire        done_esc, w_go_pau, w_start;
++    wire [1:0]  w_dir;
++    wire [2:0]  w_d_sel;
++    wire [3:0]  w_ciclos;
++    wire [31:0] dato_ptx;
++    // LECTURA
++    wire        done_lec, l_go_pau, l_start;
++    wire [1:0]  l_dir;
++    wire [2:0]  l_d_sel;
++    wire [3:0]  l_ciclos;
++    wire [31:0] palabra;
++    // PAUSA_CEM
++    wire        done_pau, p_ce_on, p_ce_off, p_t_go, p_start, p_go_dir;
++    wire [1:0]  p_t_sel, p_dir;
++    wire [2:0]  p_d_sel;
++    wire [3:0]  p_ciclos;
++    // métodos
++    wire        t_go, T_DONE, start, DONE, go_dir, go_pau, en, sclk_tick, t_cem;
++    wire [1:0]  t_sel, dir;
++    wire [2:0]  d_sel;
++    wire [3:0]  ciclos;
++    wire [31:0] sr;
++    // registros compartidos
++    reg         qpi;
++    wire        ce_on, ce_off, sel_clr, sel_ld_chip, sel_ld_dec, qpi_set;
++
++    // ------------------------------------------------ llamadas combinadas (OR)
++    assign t_go    = i_t_go   | a_t_go   | p_t_go;
++    assign t_sel   = i_t_sel  | a_t_sel  | p_t_sel;
++    assign start   = i_start  | a_start  | d_start  | w_start  | l_start  | p_start;
++    assign dir     = i_dir    | a_dir    | d_dir    | w_dir    | l_dir    | p_dir;
++    assign d_sel   = i_d_sel  | a_d_sel  | d_d_sel  | w_d_sel  | l_d_sel  | p_d_sel;
++    assign ciclos  = i_ciclos | a_ciclos | d_ciclos | w_ciclos | l_ciclos | p_ciclos;
++    assign go_dir  = a_go_dir | p_go_dir;
++    assign go_pau  = w_go_pau | l_go_pau;
++    assign ce_on   = i_ce_on  | a_ce_on  | p_ce_on;
++    assign ce_off  = i_ce_off | a_ce_off | p_ce_off;
++    assign sel_clr     = i_sel_clr;
++    assign sel_ld_chip = i_sel_ld_chip;
++    assign sel_ld_dec  = a_sel_ld_dec;
++    assign qpi_set     = i_qpi_set;
++
++    // --------------------------------------------------- registros compartidos
++    always @(posedge clk) begin         // ce_n_o: SET = ce_off, CLR = ce_on
++        if (reset)       ce_n_o <= 1'b1;
++        else if (ce_off) ce_n_o <= 1'b1;               // ce_n_o = 1 (LIBERAR_CHIP)
++        else if (ce_on)  ce_n_o <= 1'b0;               // ce_n_o = 0 (ACTIVAR_CHIP)
++    end
++
++    always @(posedge clk) begin         // sel_o: CLR, LD_CHIP, LD_DEC
++        if (reset)            sel_o <= 2'b00;
++        else if (sel_clr)     sel_o <= 2'b00;          // sel_o = 00
++        else if (sel_ld_chip) sel_o <= i_chip;         // sel_o = chip
++        else if (sel_ld_dec)  sel_o <= sel;            // sel_o = sel
++    end
++
++    always @(posedge clk) begin         // qpi: SET
++        if (reset)        qpi <= 1'b0;
++        else if (qpi_set) qpi <= 1'b1;                 // qpi = 1
++    end
++
++    // --------------------------------------------------- UNIDAD DE CONTROL
++    inicializacion u_inicializacion (
++        .clk(clk), .reset(reset),
++        .busy_i(i_busy), .init_done(i_init_done),
++        .ce_on(i_ce_on), .ce_off(i_ce_off),
++        .sel_ld_chip(i_sel_ld_chip), .sel_clr(i_sel_clr), .chip(i_chip), .qpi_set(i_qpi_set),
++        .t_go(i_t_go), .t_sel(i_t_sel), .T_DONE(T_DONE),
++        .start(i_start), .dir(i_dir), .d_sel(i_d_sel), .ciclos(i_ciclos),
++        .dato_cmd(dato_cmd), .DONE(DONE)
++    );
++
++    acceso u_acceso (
++        .clk(clk), .reset(reset),
++        .cs(cs), .rd(rd), .wr(wr), .addr(addr), .wdata(wdata),
++        .rdata(rdata), .wbusy(wbusy), .rbusy(rbusy),
++        .init_done(i_init_done), .busy_i(i_busy),
++        .addr_r(addr_r), .wdata_r(wdata_r), .we_r(we_r), .dato_op(dato_op),
++        .sel_ld_dec(a_sel_ld_dec), .ce_on(a_ce_on), .ce_off(a_ce_off),
++        .t_go(a_t_go), .t_sel(a_t_sel), .T_DONE(T_DONE),
++        .start(a_start), .dir(a_dir), .d_sel(a_d_sel), .ciclos(a_ciclos), .DONE(DONE),
++        .go_dir(a_go_dir), .done_dir(done_dir),
++        .go_esc(go_esc), .done_esc(done_esc),
++        .go_lec(go_lec), .done_lec(done_lec),
++        .palabra(palabra)
++    );
++
++    decodificacion u_decodificacion (
++        .addr_r(addr_r), .sel(sel)
++    );
++
++    direccionamiento u_direccionamiento (
++        .clk(clk), .reset(reset),
++        .go_dir(go_dir), .done_dir(done_dir),
++        .addr_r(addr_r), .dato_a(dato_a),
++        .start(d_start), .dir(d_dir), .d_sel(d_d_sel), .ciclos(d_ciclos), .DONE(DONE)
++    );
++
++    escritura u_escritura (
++        .clk(clk), .reset(reset),
++        .go_esc(go_esc), .done_esc(done_esc),
++        .wdata_r(wdata_r), .dato_ptx(dato_ptx),
++        .go_pau(w_go_pau), .done_pau(done_pau),
++        .start(w_start), .dir(w_dir), .d_sel(w_d_sel), .ciclos(w_ciclos), .DONE(DONE)
++    );
++
++    lectura #(.N_DUMMY(N_DUMMY)) u_lectura (
++        .clk(clk), .reset(reset),
++        .go_lec(go_lec), .done_lec(done_lec),
++        .sr(sr), .palabra(palabra),
++        .go_pau(l_go_pau), .done_pau(done_pau),
++        .start(l_start), .dir(l_dir), .d_sel(l_d_sel), .ciclos(l_ciclos), .DONE(DONE)
++    );
++
++    pausa_cem #(.N_DUMMY(N_DUMMY)) u_pausa_cem (
++        .clk(clk), .reset(reset),
++        .go_pau(go_pau), .done_pau(done_pau),
++        .t_cem(t_cem), .we_r(we_r),
++        .ce_off(p_ce_off), .ce_on(p_ce_on),
++        .t_go(p_t_go), .t_sel(p_t_sel), .T_DONE(T_DONE),
++        .start(p_start), .dir(p_dir), .d_sel(p_d_sel), .ciclos(p_ciclos), .DONE(DONE),
++        .go_dir(p_go_dir), .done_dir(done_dir)
++    );
++
++    // ------------------------------------------------------------- métodos
++    serial u_serial (
++        .clk(clk), .reset(reset),
++        .start(start), .dir(dir), .d_sel(d_sel), .ciclos(ciclos), .DONE(DONE),
++        .dato_cmd(dato_cmd), .dato_op(dato_op), .dato_a(dato_a), .dato_ptx(dato_ptx),
++        .qpi(qpi), .en(en), .sclk_tick(sclk_tick),
++        .sr(sr), .sclk_o(sclk_o), .sio_io(sio_io)
++    );
++
++    espera #(.T_PWR(T_PWR), .T_DEC(T_DEC), .T_GAP(T_GAP), .T_CPH(T_CPH)) u_espera (
++        .clk(clk), .reset(reset),
++        .t_go(t_go), .t_sel(t_sel), .T_DONE(T_DONE)
++    );
++
++    reloj #(.DIV_H(DIV_H)) u_reloj (                   // P2
++        .clk(clk), .reset(reset),
++        .en(en), .sclk_tick(sclk_tick)
++    );
++
++    vigilante_cem #(.T_CEM_LIM(T_CEM_LIM)) u_vigilante_cem (   // P3
++        .clk(clk), .reset(reset),
++        .ce_n_o(ce_n_o), .t_cem(t_cem)
++    );
++
++endmodule
++`default_nettype wire
+diff --git a/rtl/cores/spiram/spiram_mem.v b/rtl/cores/spiram/spiram_mem.v
+new file mode 100644
+index 0000000..d27e666
+--- /dev/null
++++ b/rtl/cores/spiram/spiram_mem.v
+@@ -0,0 +1,127 @@
++`timescale 1ns/1ps
++`default_nettype none
++// =============================================================================
++// spiram_mem.v · La SPI-RAM como memoria del procesador
++//
++// Conecta el bus de memoria de la FemtoRV32 con spiram_ctrl (4 x APS6404L en
++// QPI + SN74HCS138) para que la SPI-RAM sea la RAM del SoC: un lw, sw, lb, sb,
++// lh o sh a esta ventana es un acceso normal, y el procesador espera con
++// mem_rbusy / mem_wbusy mientras dura la trama QPI. spiram_ctrl y sus bloques
++// se usan sin cambios.
++//
++// Lo que agrega este envoltorio:
++//  1. Retiene la petición. El procesador da rstrb o wmask un solo ciclo, y
++//     spiram_ctrl solo captura peticiones en A_IDLE; durante la inicialización
++//     (~163 us después del reset) las ignora. Aquí la petición se guarda y se
++//     entrega a spiram_ctrl cuando está libre.
++//  2. Escrituras parciales. spiram_ctrl escribe palabras de 32 bits. Un sb o
++//     sh (wmask distinto de 4'b1111) se hace como lectura, mezcla de los bytes
++//     de wmask y escritura de la palabra completa.
++//  3. Alinea la dirección a palabra: la CPU entrega en rdata la palabra
++//     completa y elige el byte o la media palabra con addr[1:0].
++//
++// busy vale 1 desde el ciclo de la petición hasta que el dato está listo (o la
++// escritura terminó). Va a mem_rbusy y a mem_wbusy: la CPU revisa mem_wbusy en
++// el mismo ciclo en que da wmask, por eso busy incluye el término
++// combinacional sel & |wmask.
++// =============================================================================
++module spiram_mem #(
++    parameter DIV_H     = 1,            // SCLK = clk / (2 * DIV_H) = 13,5 MHz
++    parameter T_PWR     = 4050,         // 150 us a 27 MHz
++    parameter T_DEC     = 2,
++    parameter T_GAP     = 2,
++    parameter T_CPH     = 2,
++    parameter T_CEM_LIM = 88,
++    parameter N_DUMMY   = 6
++) (
++    input  wire        clk,
++    input  wire        reset,           // activo en alto
++    // bus de memoria de la CPU
++    input  wire        sel,             // la dirección cae en la SPI-RAM
++    input  wire [24:0] addr,            // dirección de byte
++    input  wire        rstrb,           // mem_rstrb
++    input  wire [3:0]  wmask,           // mem_wmask
++    input  wire [31:0] wdata,           // mem_wdata (bytes ya en su carril)
++    output wire [31:0] rdata,           // palabra leída
++    output wire        busy,            // -> mem_rbusy y mem_wbusy
++    // memorias y decodificador
++    output wire        sclk_o,
++    inout  wire [3:0]  sio_io,
++    output wire        ce_n_o,
++    output wire [1:0]  sel_o
++);
++    localparam M_IDLE = 2'd0,           // sin petición
++               M_RDY  = 2'd1,           // espera a que spiram_ctrl esté libre
++               M_GO   = 2'd2,           // entrega la petición (un ciclo)
++               M_FIN  = 2'd3;           // espera el fin de la trama
++
++    reg  [1:0]  estado;
++    reg  [24:0] addr_q;                 // palabra alineada
++    reg  [31:0] wdata_q;
++    reg  [3:0]  wmask_q;
++    reg         escribe;                // fase actual: 1 = escritura, 0 = lectura
++    reg         mezcla;                 // lectura previa de una escritura parcial
++
++    wire [31:0] c_rdata;
++    wire        c_wbusy, c_rbusy;
++    wire        c_libre = !(c_wbusy | c_rbusy);
++    wire        pide    = sel & (rstrb | (|wmask));
++    wire [31:0] m       = {{8{wmask_q[3]}}, {8{wmask_q[2]}}, {8{wmask_q[1]}}, {8{wmask_q[0]}}};
++
++    always @(posedge clk) begin
++        if (reset) begin
++            estado  <= M_IDLE;
++            addr_q  <= 25'd0;
++            wdata_q <= 32'd0;
++            wmask_q <= 4'd0;
++            escribe <= 1'b0;
++            mezcla  <= 1'b0;
++        end else case (estado)
++            M_IDLE: if (pide) begin
++                addr_q  <= {addr[24:2], 2'b00};
++                wdata_q <= wdata;
++                wmask_q <= wmask;
++                escribe <= (wmask == 4'b1111);           // palabra completa: escribe ya
++                mezcla  <= (|wmask) & (wmask != 4'b1111); // parcial: lee primero
++                estado  <= M_RDY;
++            end
++            M_RDY:  if (c_libre) estado <= M_GO;         // spiram_ctrl en A_IDLE
++            M_GO:   estado <= M_FIN;                     // spiram_ctrl la captura
++            M_FIN:  if (c_libre) begin                   // de vuelta en A_IDLE
++                if (mezcla) begin                        // une los bytes nuevos
++                    wdata_q <= (c_rdata & ~m) | (wdata_q & m);
++                    escribe <= 1'b1;
++                    mezcla  <= 1'b0;
++                    estado  <= M_GO;
++                end else
++                    estado  <= M_IDLE;
++            end
++        endcase
++    end
++
++    assign busy  = (estado != M_IDLE) | pide;
++    assign rdata = c_rdata;
++
++    // La petición se entrega solo en M_GO; en M_RDY y M_FIN cs = 0, así
++    // spiram_ctrl no sale de A_IDLE por su cuenta.
++    spiram_ctrl #(
++        .DIV_H(DIV_H), .T_PWR(T_PWR), .T_DEC(T_DEC), .T_GAP(T_GAP),
++        .T_CPH(T_CPH), .T_CEM_LIM(T_CEM_LIM), .N_DUMMY(N_DUMMY)
++    ) ctrl (
++        .clk(clk),
++        .reset(reset),
++        .cs(estado == M_GO),
++        .rd((estado == M_GO) & !escribe),
++        .wr((estado == M_GO) &  escribe),
++        .addr(addr_q),
++        .wdata(wdata_q),
++        .rdata(c_rdata),
++        .wbusy(c_wbusy),
++        .rbusy(c_rbusy),
++        .sclk_o(sclk_o),
++        .sio_io(sio_io),
++        .ce_n_o(ce_n_o),
++        .sel_o(sel_o)
++    );
++endmodule
++`default_nettype wire
+diff --git a/rtl/cores/spiram/spiram_mem_TB.v b/rtl/cores/spiram/spiram_mem_TB.v
+new file mode 100644
+index 0000000..b289678
+--- /dev/null
++++ b/rtl/cores/spiram/spiram_mem_TB.v
+@@ -0,0 +1,187 @@
++`timescale 1ns/1ps
++// =============================================================================
++// spiram_mem_TB.v · Prueba de spiram_mem con los modelos de las memorias
++//
++// Maneja el bus como la FemtoRV32 (femtorv32_quark_un_irq.v):
++//  - carga: mem_rstrb un ciclo (EXECUTE); en los ciclos siguientes la CPU
++//    mantiene la dirección y, en cada flanco, si mem_rbusy = 0 toma mem_rdata;
++//  - almacenamiento: mem_wmask un ciclo (WAIT_ALU_OR_MEM); la CPU revisa
++//    mem_wbusy en ese mismo ciclo y sigue esperando mientras valga 1.
++// Compara cada lectura con una memoria de referencia byte a byte.
++//
++// Casos: peticiones durante la inicialización; palabras en las 4 memorias;
++// sb y sh en cada carril (lectura-mezcla-escritura); lb/lh no alineados;
++// 400 operaciones al azar (lw, sw, sh, sb) sobre 64 palabras; latencias.
++// =============================================================================
++module spiram_mem_TB;
++    reg         clk = 1'b0, reset = 1'b1;
++    reg         sel = 1'b0, rstrb = 1'b0;
++    reg  [3:0]  wmask = 4'd0;
++    reg  [24:0] addr = 25'd0;
++    reg  [31:0] wdata = 32'd0;
++    wire [31:0] rdata;
++    wire        busy, sclk_o, ce_n_o;
++    wire [1:0]  sel_o;
++    wire [3:0]  sio;
++    wire [7:0]  y_n;
++
++    spiram_mem dut (
++        .clk(clk), .reset(reset), .sel(sel), .addr(addr), .rstrb(rstrb),
++        .wmask(wmask), .wdata(wdata), .rdata(rdata), .busy(busy),
++        .sclk_o(sclk_o), .sio_io(sio), .ce_n_o(ce_n_o), .sel_o(sel_o)
++    );
++    sn74hcs138_modelo dec (.a0(sel_o[0]), .a1(sel_o[1]), .a2(1'b0),
++                           .g1(1'b1), .g2a_n(ce_n_o), .g2b_n(1'b0), .y_n(y_n));
++    aps6404l_modelo #(.ID(0), .MEM_BITS(18)) m0 (.ce_n(y_n[0]), .sclk(sclk_o), .sio(sio));
++    aps6404l_modelo #(.ID(1), .MEM_BITS(18)) m1 (.ce_n(y_n[1]), .sclk(sclk_o), .sio(sio));
++    aps6404l_modelo #(.ID(2), .MEM_BITS(18)) m2 (.ce_n(y_n[2]), .sclk(sclk_o), .sio(sio));
++    aps6404l_modelo #(.ID(3), .MEM_BITS(18)) m3 (.ce_n(y_n[3]), .sclk(sclk_o), .sio(sio));
++    pullup (sio[0]);  pullup (sio[1]);  pullup (sio[2]);  pullup (sio[3]);
++
++    always #18.519 clk = ~clk;          // 27 MHz
++
++    // Memoria de referencia: 4 memorias x 64 KB (índice = {chip, 16 bits}).
++    reg [7:0] ref_mem [0:(1<<18)-1];
++    function [17:0] ri;                 // índice de referencia de una dirección
++        input [24:0] a;
++        ri = {a[24:23], a[15:0]};
++    endfunction
++
++    integer errores = 0, ciclos, t_max_lw = 0, t_max_sw = 0, t_max_sb = 0;
++    reg [31:0] dato;
++
++    // ---- lw: devuelve la palabra alineada y los ciclos de espera ----
++    task cpu_lw;
++        input  [24:0] a;
++        output [31:0] d;
++        begin
++            @(negedge clk); sel = 1; addr = a; rstrb = 1;     // EXECUTE
++            @(negedge clk); rstrb = 0; ciclos = 1;            // WAIT_ALU_OR_MEM
++            while (busy) begin @(negedge clk); ciclos = ciclos + 1; end
++            d = rdata;                                        // flanco con busy = 0
++            @(negedge clk); sel = 0;
++        end
++    endtask
++
++    // ---- sw/sh/sb: wmask un ciclo, espera mientras busy ----
++    task cpu_st;
++        input [24:0] a;
++        input [31:0] d;                 // ya replicado en los carriles
++        input [3:0]  msk;
++        integer k;
++        begin
++            @(negedge clk); sel = 1; addr = a; wdata = d;     // EXECUTE
++            @(negedge clk); wmask = msk; ciclos = 1;          // WAIT_ALU_OR_MEM
++            #1 if (!busy) begin $display("ERROR: busy = 0 en el ciclo de wmask (%h)", a); errores = errores + 1; end
++            @(negedge clk); wmask = 4'd0;
++            while (busy) begin @(negedge clk); ciclos = ciclos + 1; end
++            sel = 0;
++            for (k = 0; k < 4; k = k + 1)
++                if (msk[k]) ref_mem[ri({a[24:2], 2'b00}) + k] = d[8*k +: 8];
++        end
++    endtask
++
++    function [31:0] ref_w;
++        input [24:0] a;
++        reg [17:0] i;
++        begin
++            i = ri({a[24:2], 2'b00});
++            ref_w = {ref_mem[i+3], ref_mem[i+2], ref_mem[i+1], ref_mem[i]};
++        end
++    endfunction
++
++    task check;
++        input [24:0] a;
++        input [8*24-1:0] que;
++        begin
++            cpu_lw(a, dato);
++            if (dato !== ref_w(a)) begin
++                $display("ERROR %0s: %h leido %h esperado %h", que, a, dato, ref_w(a));
++                errores = errores + 1;
++            end
++            if (ciclos > t_max_lw) t_max_lw = ciclos;
++        end
++    endtask
++
++    // sb / sh como los genera la CPU: dato replicado y máscara por carril
++    task cpu_sb; input [24:0] a; input [7:0] b;
++        cpu_st(a, {4{b}}, 4'b0001 << a[1:0]);
++    endtask
++    task cpu_sh; input [24:0] a; input [15:0] h;
++        cpu_st(a, {2{h}}, a[1] ? 4'b1100 : 4'b0011);
++    endtask
++
++    integer i, op, n;
++    reg [31:0] lfsr;
++    reg [24:0] a;
++    function [31:0] sig; input [31:0] x; sig = {x[30:0], x[31] ^ x[21] ^ x[1] ^ x[0]}; endfunction
++
++    initial begin
++        $dumpfile("spiram_mem_TB.vcd");
++        $dumpvars(1, spiram_mem_TB);
++        for (i = 0; i < (1<<18); i = i + 1) ref_mem[i] = 8'hxx;
++        repeat (5) @(posedge clk);
++        @(negedge clk) reset = 0;
++
++        // 1) Escritura y lectura pedidas en plena inicialización: deben esperar
++        //    al fin de la inicialización y hacerse (no perderse).
++        cpu_st(25'h0000100, 32'hCAFE_0001, 4'b1111);
++        $display("INFO: primera escritura terminada a los %0.1f us (inicializacion incluida)", $realtime/1000.0);
++        check(25'h0000100, "durante init");
++
++        // 2) Palabras en las 4 memorias, primera y última palabra de 64 KB
++        for (i = 0; i < 4; i = i + 1) begin
++            cpu_st({i[1:0], 23'h000000}, 32'h1111_0000 + i, 4'b1111);
++            cpu_st({i[1:0], 23'h00FFFC}, 32'h2222_0000 + i, 4'b1111);
++            if (ciclos > t_max_sw) t_max_sw = ciclos;
++        end
++        for (i = 0; i < 4; i = i + 1) begin
++            check({i[1:0], 23'h000000}, "chip, inicio");
++            check({i[1:0], 23'h00FFFC}, "chip, final");
++        end
++
++        // 3) sb en cada carril y sh en las dos mitades, con lb/lh no alineados
++        cpu_st(25'h0000200, 32'h4433_2211, 4'b1111);
++        cpu_sb(25'h0000200, 8'hA0); if (ciclos > t_max_sb) t_max_sb = ciclos;
++        check(25'h0000200, "sb carril 0");
++        cpu_sb(25'h0000201, 8'hA1); check(25'h0000201, "sb carril 1");
++        cpu_sb(25'h0000202, 8'hA2); check(25'h0000202, "sb carril 2");
++        cpu_sb(25'h0000203, 8'hA3); check(25'h0000203, "sb carril 3");
++        cpu_sh(25'h0000200, 16'hBEEF); check(25'h0000200, "sh baja");
++        cpu_sh(25'h0000202, 16'hF00D); check(25'h0000202, "sh alta");
++        if (ref_w(25'h0000200) !== 32'hF00D_BEEF) begin $display("ERROR: referencia mal armada"); errores = errores + 1; end
++
++        // 4) Mezcla al azar sobre 64 palabras (muchas coincidencias de dirección)
++        for (i = 0; i < 64; i = i + 1) cpu_st({11'd0, i[5:0], 2'b00} + 25'h0001000, 32'h0, 4'b1111);
++        lfsr = 32'h1ACE_B00C;  n = 0;
++        for (i = 0; i < 400; i = i + 1) begin
++            lfsr = sig(lfsr);
++            a  = 25'h0001000 + {17'd0, lfsr[13:8], lfsr[1:0]};
++            op = lfsr[17:16];
++            case (op)
++                0: begin check(a, "azar lw"); n = n + 1; end
++                1: cpu_st({a[24:2], 2'b00}, sig(lfsr), 4'b1111);
++                2: cpu_sh({a[24:1], 1'b0}, lfsr[31:16]);
++                3: cpu_sb(a, lfsr[31:24]);
++            endcase
++        end
++        for (i = 0; i < 64; i = i + 1) check({11'd0, i[5:0], 2'b00} + 25'h0001000, "azar final");
++
++        repeat (50) @(negedge clk);
++        n = m0.errores + m1.errores + m2.errores + m3.errores + dec.errores;
++        $display("INFO: espera maxima en ciclos de 27 MHz: lw %0d, sw %0d, sb %0d", t_max_lw, t_max_sw, t_max_sb);
++        $display("INFO: bytes escritos en las memorias: %0d %0d %0d %0d",
++                 m0.n_escritos, m1.n_escritos, m2.n_escritos, m3.n_escritos);
++        if (errores == 0 && n == 0)
++            $display("PASS: spiram_mem (lw/sw/sh/sb, peticiones en la inicializacion, 4 memorias)");
++        else
++            $display("FAIL: %0d errores de datos, %0d violaciones en los modelos", errores, n);
++        $finish;
++    end
++
++    initial begin
++        #50_000_000;
++        $display("FAIL: tiempo agotado (busy no baja)");
++        $finish;
++    end
++endmodule
+diff --git a/rtl/cores/spiram/vigilante_cem.v b/rtl/cores/spiram/vigilante_cem.v
+new file mode 100644
+index 0000000..435af6f
+--- /dev/null
++++ b/rtl/cores/spiram/vigilante_cem.v
+@@ -0,0 +1,56 @@
++`timescale 1ns/1ps
++`default_nettype none
++// =============================================================================
++// vigilante_cem.v
++// Bloque B3 (VIGILANTE_CEM) · Diagrama de estados E3_VIGILANTE_CEM
++// Funcional 3_VIGILANTE_CEM
++// Proceso concurrente P3: cuenta los ciclos que CE# lleva en bajo y avisa con
++// t_cem = 1 al llegar a T_CEM_LIM, para que PAUSA_CEM libere la memoria antes
++// de tCEM. ce_n_o = 1 tiene prioridad y vuelve a reposo desde cualquier estado.
++// =============================================================================
++module vigilante_cem #(
++    parameter T_CEM_LIM = 88            // ciclos de clk (3,26 us a 27 MHz)
++) (
++    input  wire clk,
++    input  wire reset,
++    input  wire ce_n_o,                 // <- registro ce_n_o
++    output wire t_cem                   // -> PAUSA_CEM
++);
++    // ------------------------------------------------------------------ datapath
++    reg  [6:0] cem_cnt;                 // contador cem_cnt (7 bits)
++    wire       z_cem;                   // comparador cem_cnt == T_CEM_LIM ?
++    wire       cem_clr, cem_inc;
++
++    assign z_cem = (cem_cnt == T_CEM_LIM);
++
++    always @(posedge clk) begin
++        if (reset)        cem_cnt <= 7'd0;
++        else if (cem_clr) cem_cnt <= 7'd0;           // cem_cnt = 0
++        else if (cem_inc) cem_cnt <= cem_cnt + 7'd1; // caja cem_cnt ++
++    end
++
++    // ---------------------------------------------------- CTRL_VIGILANTE (E3)
++    localparam V_REPOSO = 2'd0,
++               V_CUENTA = 2'd1,
++               V_LIMITE = 2'd2;
++    reg [1:0] estado;
++
++    always @(posedge clk) begin
++        if (reset)
++            estado <= V_REPOSO;
++        else case (estado)
++            V_REPOSO: if (!ce_n_o)    estado <= V_CUENTA;   // rombo ce_n_o == 1 ?
++            V_CUENTA: if (ce_n_o)     estado <= V_REPOSO;
++                      else if (z_cem) estado <= V_LIMITE;   // rombo cem_cnt == T_CEM_LIM ?
++            V_LIMITE: if (ce_n_o)     estado <= V_REPOSO;
++            default:                  estado <= V_REPOSO;
++        endcase
++    end
++
++    // Salidas de Moore
++    assign cem_clr = (estado == V_REPOSO);
++    assign cem_inc = (estado == V_CUENTA);
++    assign t_cem   = (estado == V_LIMITE);
++
++endmodule
++`default_nettype wire
