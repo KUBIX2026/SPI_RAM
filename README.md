@@ -6,7 +6,9 @@ La creación de los diagramas se hizo mediante código "mermaid" con asistencia 
 
 Para información respecto al procedimiento del controlador para la RAM ir a [spiram_ctrl](/spiram_ctrl), para información relevante de la propuesta del flujo de la consola ir a [Main Flowchart](/Main%20Flowchart) y para la propuesta de diseño referenciar [Console Design](/Console%20Design).
 
-Los archivos pertinentes del controladro de la memoria ram están en las carpetas 
+Los archivos pertinentes del controlador de la memoria ram se encuentran en las carpetas [rtl](/rtl) y [firmware](/firmware): en la primera carpeta se encuentra la descripción del circuito del controlador en verilog junto a sus modelos de simulación `_TB.v` que corren bajo la estructura del repositorio de digital_UN, considerando el adaptador perip_spiram.v para los registros CSR, en la segunda carpeta está el controlador de software hwspiram.c que permite el uso de las funciones que por dentro llenan los registros de perip_spiram y el test_spiram.c como programa de prueba.
+
+Para la integración con la consola KUBIX no debe usarse ningún controladr .c ya que la memoria QSPI-RAM pasa a funcionar como RAM del procesador, los archivos spiram_test.c y spiram_stress.c se crearon exclusivamente como programas de prueba encargados de escribir y leer con punteros. 
 
 ## Integrantes de equipo
 1. Daniel Eduardo Ballén Baena
